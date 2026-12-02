@@ -3,6 +3,7 @@
  * checks permission, runs in one withFirm transaction, writes audit() and enqueues notifications (CLAUDE.md rule 3).
  * Approvals run on the workflow engine (rule 4) and follow the organogram (rule 5).
  */
+import { workforceError, workforceLabels } from "./workforce";
 import crypto from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -317,9 +318,10 @@ export async function credentialRegister(ctx: Ctx) {
 // Requests (E1, E3, I2, K1, M1, G4) on the workflow engine
 // =====================================================================================================================
 
-const APPROVAL_KINDS = ["work_arrangement", "overtime", "expense", "coi_declaration"] as const;
+const APPROVAL_KINDS = ["work_arrangement", "overtime", "expense", "coi_declaration", ...Object.keys(workforceLabels)] as const;
 const SERVICE_KINDS = ["employment_letter", "certificate_of_service", "uif_forms", "hr_query"] as const;
 export const REQUEST_LABEL: Record<string, string> = {
+  ...workforceLabels,
   work_arrangement: "Remote / hybrid / flexi", overtime: "Overtime", training: "Training request", expense: "Expense claim", employment_letter: "Employment letter",
   certificate_of_service: "Certificate of service", uif_forms: "UIF forms", hr_query: "HR query", coi_declaration: "Conflict-of-interest declaration",
 };
@@ -334,6 +336,8 @@ export async function createRequest(ctx: Ctx, raw: unknown) {
   const r = RequestInput.safeParse(raw);
   if (!r.success) throw new UserError("Check the request details.");
   const d = r.data;
+  const issue = workforceError(d, todayIn(ctx.firm.timezone));
+  if (issue) throw new UserError(issue);
   if (d.kind === "expense" && !d.amount) throw new UserError("Enter the amount claimed.");
   if (d.kind === "overtime" && !d.hours) throw new UserError("Enter the overtime hours.");
   if (d.kind === "work_arrangement" && !d.dateFrom) throw new UserError("Choose the date(s) of the arrangement.");
@@ -365,6 +369,7 @@ export async function decideRequest(ctx: Ctx, id: string, action: string, commen
     if (!req) throw new UserError("Request not found.", 404);
     const inst = await getInstance(tx, "hr_request", req.id);
     if (!inst) throw new UserError("Request not found.", 404);
+    if (action === "mark_paid" && req.kind !== "expense") throw new UserError("Only expenses can be marked paid.");
     const updated = await transition(tx, { instance: inst, action, actor: ctx.actor, actorRole: ctx.person.role, ownerId: req.personId, comment: comment ?? null,
       nextAssigneeId: action === "approve_manager" ? null : undefined });
     const patch: Partial<typeof schema.hrRequests.$inferInsert> = { updatedAt: new Date() };
@@ -399,7 +404,7 @@ export async function listRequests(tx: Tx, ctx: Ctx) {
     assignee: w.assigneeId ? names.get(w.assigneeId) ?? "" : "HR", dateFrom: r.dateFrom, dateTo: r.dateTo, amount: r.amount, hours: r.hours, matterRef: r.matterRef ?? "",
     details: r.details as Record<string, string>, response: r.response ?? "", letterId: r.letterId, paid: !!r.paidAt, hasReceipt: !!r.receiptDocumentId,
     receiptId: r.personId === ctx.person.id || isAdmin(ctx) ? r.receiptDocumentId : null, created: r.createdAt,
-    actions: allowedActions(w, ctx.person.id, ctx.person.role, r.personId),
+    actions: allowedActions(w, ctx.person.id, ctx.person.role, r.personId).filter(action => action !== "mark_paid" || r.kind === "expense"),
   }));
 }
 

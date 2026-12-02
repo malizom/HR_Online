@@ -47,6 +47,7 @@ export const credentials = pgTable("credentials", {
 /** E1, E3, I2, K1, M1, G4, N3 — staff-initiated requests with approval through the workflow engine. */
 export const requestKind = pgEnum("hr_request_kind", [
   "work_arrangement", "overtime", "training", "expense", "employment_letter", "certificate_of_service", "uif_forms", "hr_query", "coi_declaration",
+  "matter_time", "attendance_correction", "shift_change",
 ]);
 export const hrRequests = pgTable("hr_requests", {
   id: id(),

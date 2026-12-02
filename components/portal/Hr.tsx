@@ -1,5 +1,6 @@
 "use client";
 // Full employee profile (D1–D3) and the later-release screens (E–N), each labelled with its planned release in the demo.
+import { approvedTimeByMatter, workforceLabels } from "../../modules/hr/workforce";
 import { Fragment, useEffect, useState } from "react";
 import { Download, Eye, EyeOff, Printer, X } from "lucide-react";
 import { ACTION_LABEL, Badge, Rel, STATE_LABEL, download, get, longDate, range, shortDate, type HrData, type Post } from "./shared";
@@ -290,11 +291,16 @@ function ProfileCredentials({ p, data, act, busy, self }: { p: any; data: HrData
 const KIND_FIELDS: Record<string, string[]> = {
   work_arrangement: ["mode", "dateFrom", "dateTo", "where"], overtime: ["dateFrom", "hours", "matterRef", "reason"], training: ["course", "provider", "dateFrom", "amount", "reason"],
   expense: ["dateFrom", "amount", "matterRef", "category", "receipt"], employment_letter: ["purpose"], certificate_of_service: ["reason"], uif_forms: ["reason"],
+  matter_time: ["dateFrom", "client", "matterRef", "minutes", "billing", "reason"],
+  attendance_correction: ["dateFrom", "interval", "reason"],
+  shift_change: ["dateFrom", "interval", "reason"],
   hr_query: ["subject", "message"], coi_declaration: ["party", "nature", "matterRef"],
 };
 
 export function Requests({ data, post, busy }: { data: HrData; post: Post; busy: boolean }) {
   const [kind, setKind] = useState("work_arrangement");
+  const [month, setMonth] = useState(data.today.slice(0, 7));
+  const totals = approvedTimeByMatter(data.requests, month);
   const [tab, setTab] = useState(() => data.requests.some(r => r.owner === data.me.id) || !data.requests.some(r => r.owner !== data.me.id) ? "Mine" : "To action");
   const [letter, setLetter] = useState<string | null>(null);
   const mine = data.requests.filter(r => r.owner === data.me.id);
@@ -309,7 +315,8 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
         <label>What do you need?<select value={kind} onChange={e => setKind(e.target.value)}>{Object.entries(data.requestKinds).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         <form key={kind} onSubmit={async e => {
           e.preventDefault();
-          const fd = new FormData(e.currentTarget);
+          const form = e.currentTarget;
+          const fd = new FormData(form);
           const v = Object.fromEntries([...fd.entries()].filter(([k, x]) => k !== "receipt" && x !== "")) as Record<string, string>;
           const { dateFrom, dateTo, amount, hours, matterRef, ...details } = v;
           let receiptId: string | undefined;
@@ -318,9 +325,17 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
           const title = details.course || details.subject || details.purpose || (kind === "work_arrangement" ? (details.mode === "court" ? "Court attendance" : details.mode === "remote" ? "Remote work" : "Flexi hours") : undefined);
           const res = await post({ action: "request", kind, dateFrom, dateTo, amount, hours, matterRef, title, details });
           if (res?.id && receiptId) await post({ action: "request-receipt", id: res.id, documentId: receiptId });
-          if (res) e.currentTarget?.reset?.();
+          if (res) form.reset();
         }}>
           <div className="formgrid">
+            {f.includes("client") && <label>Client<input name="client" maxLength={120} required /></label>}
+            {f.includes("minutes") && <label>Time worked (minutes)<input name="minutes" type="number" min="1" max="1440" step="1" required /></label>}
+            {f.includes("billing") && <label>Billing classification<select name="billing"><option>Billable</option><option>Non-billable</option></select></label>}
+            {f.includes("interval") && <>
+              <label>Requested start<input type="time" name="startTime" required /></label>
+              <label>Requested end<input type="time" name="endTime" required /></label>
+              <label>End day<select name="endDay"><option>Same day</option><option>Following day</option></select></label>
+            </>}
             {f.includes("mode") && <label>Arrangement<select name="mode"><option value="remote">Work remotely</option><option value="court">At court / client (out of office)</option><option value="flexi">Flexi hours</option></select></label>}
             {f.includes("where") && <label>Where / which court<input name="where" placeholder="e.g. Pretoria High Court" /></label>}
             {f.includes("course") && <label>Course<input name="course" required /></label>}
@@ -333,11 +348,11 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
             {f.includes("dateTo") && <label>To<input name="dateTo" type="date" /></label>}
             {f.includes("hours") && <label>Hours<input name="hours" type="number" min="0.5" step="0.5" required /></label>}
             {f.includes("amount") && <label>Amount (R)<input name="amount" type="number" min="0" step="0.01" required={kind === "expense"} /></label>}
-            {f.includes("matterRef") && <label>Matter reference<input name="matterRef" /></label>}
+            {f.includes("matterRef") && <label>Matter reference<input name="matterRef" maxLength={60} required={kind === "matter_time"} /></label>}
             {f.includes("receipt") && <label>Receipt<input name="receipt" type="file" accept=".pdf,.jpg,.jpeg,.png" /></label>}
           </div>
           {f.includes("purpose") && <label>Purpose (shown on the letter)<input name="purpose" placeholder="e.g. Home-loan application" /></label>}
-          {f.includes("reason") && <label>Notes<textarea name="reason" rows={2} /></label>}
+          {f.includes("reason") && <label>Notes<textarea name="reason" rows={2} required={kind in workforceLabels} maxLength={kind in workforceLabels ? 500 : undefined} /></label>}
           {f.includes("message") && <label>Your question<textarea name="message" rows={3} required /></label>}
           <div className="formfooter"><span>{["employment_letter", "certificate_of_service", "uif_forms", "hr_query"].includes(kind) ? "Goes to HR." : kind === "training" ? "Your manager approves, then HR." : "Goes to the person you report to."}</span><button className="primary" disabled={busy}>Submit</button></div>
         </form>
@@ -348,6 +363,13 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
         <p className="muted">Approved court and remote days show on reception’s roster.</p>
       </section>
     </div>
+    <section className="card">
+      <h3>Approved time by matter</h3>
+      <label>Reporting month<input type="month" value={month} onChange={e => setMonth(e.target.value)} /></label>
+      {totals.length ? <table><thead><tr><th>Client</th><th>Matter</th><th>Billable minutes</th><th>Non-billable minutes</th></tr></thead>
+        <tbody>{totals.map(t => <tr key={JSON.stringify([t.client, t.matter])}><td>{t.client}</td><td>{t.matter}</td><td>{t.billable}</td><td>{t.nonBillable}</td></tr>)}</tbody></table>
+        : <p>No approved time entries for this month.</p>}
+    </section>
     <div className="tabs">{["Mine", ...(forMe.length || data.me.role === "admin" ? ["To action"] : [])].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t} ({t === "Mine" ? mine.length : forMe.length})</button>)}</div>
     <div className="card">
       {list.length === 0 && <p>Nothing here.</p>}
