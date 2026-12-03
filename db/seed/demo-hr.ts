@@ -68,20 +68,6 @@ export async function seedDemoHr(firmId: string, ctx: Who, today: string) {
   await hr.addCredential(ctx("Pieter"), { kind: "fica_training", title: "FICA / RMCP annual training", provider: "MVR compliance", issuedOn: addDays(today, -400), expiresOn: addDays(today, -35) });
 
   // ---------------------------------------------------------------- E1/E3/I2/K1/M1/G4: requests
-  // Fictional dispute-resolution matter. Both approved rows feed the same monthly report.
-  for (const [billing, minutes, reason] of [
-    ["Billable", "90", "Prepared the hearing bundle"],
-    ["Non-billable", "30", "Indexed internal working papers"],
-  ]) {
-    const entry = await hr.createRequest(ctx("Sarah"), { kind: "matter_time", title: reason, dateFrom: today,
-      matterRef: "DEMO/DR/001", details: { client: "Example Legal Client", billing, minutes, reason } });
-    await hr.decideRequest(ctx("Robyn"), entry.id, "approve");
-  }
-  await hr.createRequest(ctx("Sarah"), { kind: "attendance_correction", title: "Correct the recorded finish time",
-    dateFrom: today, details: { startTime: "08:00", endTime: "16:30", endDay: "Same day", reason: "The finish time was entered incorrectly." } });
-  await hr.createRequest(ctx("Sarah"), { kind: "shift_change", title: "Move the hearing-support shift",
-    dateFrom: addDays(today, 7), details: { startTime: "18:00", endTime: "02:00", endDay: "Following day", reason: "Provide overnight support before a hearing." } });
-
   const court = await hr.createRequest(ctx("Ivan"), { kind: "work_arrangement", title: "Court attendance", dateFrom: monday(0), dateTo: addDays(monday(0), 1), matterRef: "LIT/2026/031", details: { mode: "court", where: "Johannesburg High Court" } });
   await hr.decideRequest(ctx("Robyn"), court.id, "approve");
   const remote = await hr.createRequest(ctx("Tana"), { kind: "work_arrangement", title: "Remote work", dateFrom: addDays(monday(0), 4), dateTo: addDays(monday(0), 4), details: { mode: "remote" } });

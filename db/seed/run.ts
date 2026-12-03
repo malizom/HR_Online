@@ -11,6 +11,7 @@ import { eq, sql } from "drizzle-orm";
 import * as schema from "../schema";
 import { ownerDb, provisionFirm, seedNationalHolidays } from "./provision";
 import { seedDemoActivity } from "./demo-activity";
+import { seedWorkforceDemo } from "./workforce-demo";
 import { closeDb } from "@/lib/db";
 
 const arg = (k: string) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -44,6 +45,7 @@ async function seedDemo(db: ReturnType<typeof ownerDb>["db"]) {
   const [exists] = await db.select().from(schema.firms).where(eq(schema.firms.slug, "demo"));
   if (exists) {
     for (const host of hosts) await db.insert(schema.firmDomains).values({ firmId: exists.id, host, isPrimary: false, verifiedAt: new Date() }).onConflictDoNothing();
+    if (process.env.SEED_DEMO_ACTIVITY !== "false") await seedWorkforceDemo(exists);
     console.log("demo firm already exists; hosts ensured"); return;
   }
   // Real names and titles from mvrlaw.co.za/our-team (public), for MVR's own demo. Emails are fictional (@demo.test),
@@ -92,7 +94,10 @@ async function seedDemo(db: ReturnType<typeof ownerDb>["db"]) {
       onboardingStatus: "complete", employmentStatus: "active" }).where(eq(schema.people.id, adminId));
     await tx.insert(schema.approvalRoutes).values({ firmId: firm.id, subjectType: "leave", scope: "person", scopeValue: md, approverKind: "person", approverValue: adminId });
   });
-  if (process.env.SEED_DEMO_ACTIVITY !== "false") await seedDemoActivity(firm.id);
+  if (process.env.SEED_DEMO_ACTIVITY !== "false") {
+    await seedDemoActivity(firm.id);
+    await seedWorkforceDemo(firm);
+  }
   console.log(`demo firm seeded (${firm.id}) — sign in at http://demo.localhost:3000`);
 }
 
