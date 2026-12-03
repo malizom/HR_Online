@@ -46,3 +46,5 @@ Kagiso (CA), Sarah; Johan ← Pieter; Tamlyn ← Naledi (calendar viewer). Mpho'
 See [`docs/runbooks/bootstrap-environment.md`](docs/runbooks/bootstrap-environment.md) for the one-time Azure and
 GitHub setup, then: push to `main` → staging; tag `v*` → production (approval required). Customer-hosted
 deployments use `infra/params/customer-template.bicepparam` (design doc 01 §10).
+
+The [Mvula PeopleOS concept for MVR Attorneys](docs/peopleos-concept.md) describes matter time tracking, attendance corrections and shift changes, with a walkthrough of the sample cases.
