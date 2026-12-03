@@ -27,7 +27,7 @@ export async function seedWorkforceDemo(firm: Ctx["firm"]) {
     ];
     for (const item of cases) {
       const match = rows.find(({ request }) => (request.details as Record<string,string>).demoScenario === item.key && request.kind === item.kind);
-      if (match && (item.kind !== "matter_time" || match.state !== "pending")) continue;
+      if (match && (item.kind !== "matter_time" || match.state !== "pending_approval")) continue;
       const request = match?.request ?? await createRequest(actor(person), { ...item,
         details: { ...item.details, reason: item.title, demoScenario: item.key } });
       if (item.kind === "matter_time") await decideRequest(actor(manager), request.id, "approve");
