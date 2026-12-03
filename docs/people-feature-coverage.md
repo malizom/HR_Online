@@ -2,6 +2,8 @@
 
 Review baseline: HR_Online, commit 1e82aac. Benchmark: Zoho People editions, including the Enterprise feature comparison at https://www.zoho.com/people/pricing-comparison.html. Comparison date: 2 December 2026. This register expands the original product scope. Delivery commitments and release dates require separate agreement.
 
+The [MVR Attorneys concept and walkthrough](peopleos-concept.md) shows the added workflows in practice. The demo includes approved billable and non-billable entries for one fictional client matter, a pending attendance correction and a pending overnight shift change.
+
 | Area | Present in the baseline or this branch | Remaining work and an acceptance example |
 |---|---|---|
 | Employee records and onboarding | Firm-scoped profiles, document review, employee self-service and acknowledgements | Candidate portal, configurable journeys and e-signature provider with verified callbacks. A candidate completes paperwork before an employee account exists. |

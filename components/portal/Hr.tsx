@@ -359,7 +359,7 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
       </section>
       <section className="card">
         <h3>How requests work</h3>
-        <p className="muted">Remote/court days, overtime, expenses and conflict-of-interest declarations go to your manager. Training goes to your manager and then HR. Letters, UIF forms and questions go straight to HR — letters are generated on the firm’s letterhead when HR completes them.</p>
+        <p className="muted">Matter time entries, attendance corrections and shift changes go to your manager, as do remote or court days, overtime, expenses and conflict-of-interest declarations. Training goes to your manager and then HR. Letters, UIF forms and questions go straight to HR — letters are generated on the firm’s letterhead when HR completes them.</p>
         <p className="muted">Approved court and remote days show on reception’s roster.</p>
       </section>
     </div>
