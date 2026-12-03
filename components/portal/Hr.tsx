@@ -378,7 +378,7 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
           <div className="grow">
             <b>{r.kindLabel}</b> · {r.title}{tab !== "Mine" && <> · <b>{r.name}</b></>}
             <p>{r.dateFrom ? range(r.dateFrom, r.dateTo ?? r.dateFrom) : shortDate(r.created)}{r.hours ? ` · ${r.hours} h` : ""}{r.amount ? ` · ${money(r.amount)}` : ""}{r.matterRef ? ` · ${r.matterRef}` : ""}
-              {Object.entries(r.details).filter(([k]) => !["mode"].includes(k)).map(([k, v]) => ` · ${v}`).join("")}</p>
+              {Object.entries(r.details).filter(([k]) => !["mode", "demoScenario"].includes(k)).map(([k, v]) => ` · ${v}`).join("")}</p>
             <small>{["approved", "declined", "completed", "paid", "cancelled"].includes(r.state) ? "" : `With ${r.assignee}`}{r.response ? ` · HR: ${r.response}` : ""}</small>
           </div>
           {r.receiptId && <a href={`/api/hr?file=${r.receiptId}`}>Receipt</a>}
