@@ -68,13 +68,18 @@ try {
   const sa = await as("sarah.secretary@demo.test");
   await nav(sa, "My leave");
   const saBefore = await annualNow(sa);
-  await requestLeave(sa, monday(9), plus(monday(9), 4));
+  // Days are reserved against the cycle the leave falls in, so pick a week inside the current cycle where one exists
+  // (the furthest of weeks 9..4); a week after the cycle renews leaves today's balance unchanged.
+  const saCycleEnd = (await sa.evaluate(async () => (await (await fetch("/api/hr")).json()).balances.find(b => b.code === "annual").cycleEnd));
+  const saWeek = [9, 8, 7, 6, 5, 4].map(monday).find(m => plus(m, 4) <= saCycleEnd) ?? monday(9);
+  const saInCycle = plus(saWeek, 4) <= saCycleEnd;
+  await requestLeave(sa, saWeek, plus(saWeek, 4));
   const total = Number((await sa.locator(".preview .total").textContent()).split(" ")[0]);
   check("preview counts working days", total >= 3 && total <= 5, `${total}`);
   check("preview shows ready to submit with balance after", await sa.isVisible("text=Ready to submit") && await sa.isVisible("text=after this request"));
   await sa.click('button:has-text("Submit request")');
   await sa.waitForSelector("text=Request sent");
-  check("pending days are reserved from the balance", Math.abs(await annualNow(sa) - (saBefore - total)) < 0.01, `${saBefore} → ${await annualNow(sa)}`);
+  check("pending days are reserved from the balance", Math.abs(await annualNow(sa) - (saBefore - (saInCycle ? total : 0))) < 0.01, `${saBefore} → ${await annualNow(sa)}${saInCycle ? "" : " (next cycle)"}`);
 
   // U5–U7 — fee-earner must arrange cover; colleague accepts; manager approves.
   const ay = await as("ivan.phahle@demo.test");
