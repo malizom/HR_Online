@@ -18,7 +18,7 @@ import { displayName } from "../people";
 import { enqueue, cancelQueued } from "../notifications";
 import { directReportIds, resolveApprover } from "../workflow/routing";
 import { ACTIVE, balancesFor, holidaysBetween, loadPolicies, todayIn } from "../leave";
-import { addDays, diffDays, longDate, resolvePolicy, workingDays } from "../leave/engine";
+import { addDays, addMonths as addMonthsIso, diffDays, longDate, resolvePolicy, workingDays } from "../leave/engine";
 
 const who = (ctx: Ctx) => ({ id: ctx.person.id, role: ctx.person.role, isManager: ctx.isManager });
 const need = (ok: boolean) => { if (!ok) throw new UserError("Not allowed.", 403); };
@@ -117,6 +117,8 @@ export async function updatePerson(ctx: Ctx, personId: string, raw: unknown) {
     const { effectiveDate, ...changes } = r.data;
     const [before] = await tx.select().from(schema.people).where(eq(schema.people.id, personId));
     if (!before) throw new UserError("Person not found.", 404);
+    // P4: a leaver's record is kept as it stood.
+    if (before.deactivatedAt) throw new UserError("This person has left, so their record is read-only. Reactivate them first if it must be corrected.");
     if (changes.worksWithId && changes.worksWithId === personId) throw new UserError("A person cannot be paired with themselves.");
     // The firm must always have someone who can administer the portal.
     if (before.role === "admin" && changes.role && changes.role !== "admin") {
@@ -332,6 +334,57 @@ export async function reports(ctx: Ctx, year: number) {
     const headcount = depts.map(d => ({ department: d.name, count: people.filter(p => p.departmentId === d.id && p.employmentStatus !== "offboarded").length })).filter(x => x.count);
     const onboarding = ["invited", "draft", "in_review", "complete"].map(s => ({ status: s, count: people.filter(p => p.onboardingStatus === s).length }));
     return { year, scope: firmWide ? "firm" : "team", byMonth: byMonth.rows, balances, headcount, onboarding };
+  });
+}
+
+// ------------------------------------------------------------------ retention schedule (P4, N6)
+
+/** The shortest period the law allows for each class of record; a firm may keep records longer, never shorter. */
+const RETENTION_FLOOR: Record<string, { years: number; label: string; covers: string }> = {
+  employment_record: { years: 3, label: "Employment records", covers: "Personal details, contract and onboarding documents, leave, reviews, credentials and HR cases" },
+  payroll_related: { years: 5, label: "Payroll-related records", covers: "Tax and banking details, payroll inputs, overtime, expense claims and payroll exports" },
+  audit: { years: 5, label: "Audit trail", covers: "The record of who did and viewed what" },
+};
+
+export async function retentionSchedule(tx: Tx) {
+  const rows = await tx.select().from(schema.retentionPolicies);
+  return Object.entries(RETENTION_FLOOR).map(([cls, f]) => ({ class: cls, label: f.label, covers: f.covers, minimumYears: f.years, years: rows.find(r => r.retentionClass === cls)?.years ?? f.years }));
+}
+
+export async function setRetention(ctx: Ctx, raw: unknown) {
+  need(can(who(ctx), "settings.manage"));
+  const r = z.object({ class: z.string(), years: z.coerce.number().int().min(0).max(50) }).safeParse(raw);
+  const floor = r.success ? RETENTION_FLOOR[r.data.class] : undefined;
+  if (!r.success || !floor) throw new UserError("Choose a record class and a number of years.");
+  if (r.data.years < floor.years) throw new UserError(`${floor.label} must be kept for at least ${floor.years} years.`);
+  await withFirm(ctx.firm.id, async tx => {
+    await tx.insert(schema.retentionPolicies).values({ firmId: ctx.firm.id, retentionClass: r.data.class, years: r.data.years, basis: "after_last_entry" })
+      .onConflictDoUpdate({ target: [schema.retentionPolicies.firmId, schema.retentionPolicies.retentionClass], set: { years: r.data.years } });
+    await audit(tx, ctx.actor, "settings.retention", "firm", ctx.firm.id, { class: r.data.class, years: r.data.years });
+  });
+}
+
+/**
+ * N6: for everyone who has left, when each class of their records reaches the end of its retention period, and what
+ * the portal still holds. This is a review list only: nothing is removed by reading it. The period runs from the
+ * person's last working day (the last entry made about them as an employee).
+ */
+export async function retentionReview(ctx: Ctx) {
+  need(can(who(ctx), "settings.manage"));
+  return withFirm(ctx.firm.id, async tx => {
+    const today = todayIn(ctx.firm.timezone);
+    const schedule = await retentionSchedule(tx);
+    const years = (cls: string) => schedule.find(s => s.class === cls)!.years;
+    const leavers = await tx.select().from(schema.people).where(sql`${schema.people.deactivatedAt} is not null`).orderBy(asc(schema.people.lastWorkingDay));
+    const docs = await tx.select({ personId: schema.documents.personId }).from(schema.documents);
+    const sens = new Set((await tx.select({ personId: schema.personSensitive.personId }).from(schema.personSensitive)).map(s => s.personId));
+    const rows = leavers.map(p => {
+      const last = p.lastWorkingDay ?? p.deactivatedAt!.toISOString().slice(0, 10);
+      const employmentDue = addMonthsIso(last, years("employment_record") * 12), payrollDue = addMonthsIso(last, years("payroll_related") * 12);
+      return { personId: p.id, name: displayName(p), lastWorkingDay: last, employmentDue, payrollDue, documents: docs.filter(d => d.personId === p.id).length, hasSensitive: sens.has(p.id),
+        employmentReached: employmentDue <= today, payrollReached: payrollDue <= today };
+    });
+    return { today, schedule, rows, reached: rows.filter(r => r.employmentReached || r.payrollReached).length };
   });
 }
 

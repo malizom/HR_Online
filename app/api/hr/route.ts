@@ -19,7 +19,7 @@ import { addStaff, sendInvitations, displayName, listDepartments, listPeople, up
 import { completeOnboarding, submitOnboarding } from "@/modules/onboarding";
 import { downloadDocument, listCategories, listDocuments, reviewDocument, uploadDocument } from "@/modules/documents";
 import { attachCertificate, balancesFor, calendar, confirmHandover, decideLeave, listHolidays, listLeave, listLeaveTypes, previewLeave, requestLeave } from "@/modules/leave";
-import { acknowledge, leaveLiability, timeRecord, startingSoon, adminDashboard, auditView, issueParticulars, managerDashboard, myInformation, payrollExport, pendingAcknowledgements, personFile, reactivatePerson, reports, saveEmergencyContact, setLastWorkingDay, updatePerson } from "@/modules/admin";
+import { acknowledge, leaveLiability, timeRecord, startingSoon, retentionReview, setRetention, adminDashboard, auditView, issueParticulars, managerDashboard, myInformation, payrollExport, pendingAcknowledgements, personFile, reactivatePerson, reports, saveEmergencyContact, setLastWorkingDay, updatePerson } from "@/modules/admin";
 import { addHoliday, applyClosure, changePolicy, createDelegation, listDelegations, previewClosure, revokeDelegation, setRoute, settingsView, updateBranding } from "@/modules/settings";
 import { runImport } from "@/modules/imports";
 import * as hr from "@/modules/hr";
@@ -49,7 +49,17 @@ const fail = (e: unknown) => {
 const unauth = () => NextResponse.json({ error: "Sign in with your authorised account to continue." }, { status: 401 });
 
 import { todayIn } from "@/modules/leave";
-const portalUrl = (req: Request) => new URL("/", req.url).toString();
+/**
+ * The address people use to reach this firm's portal, for links in emails. Taken from the same host header the firm was
+ * resolved from (so it is always one of the firm's own registered addresses), not from req.url, which behind a proxy
+ * is the server's internal address.
+ */
+const portalUrl = (req: Request) => {
+  const u = new URL(req.url);
+  const host = (req.headers.get("x-forwarded-host") || req.headers.get("host") || u.host).split(",")[0].trim();
+  const proto = (req.headers.get("x-forwarded-proto") || u.protocol.replace(":", "")).split(",")[0].trim();
+  return `${proto === "https" ? "https" : "http"}://${host}/`;
+};
 
 const ONBOARDING_LABEL: Record<string, string> = { invited: "Draft", draft: "Draft", in_review: "In review", complete: "Complete" };
 const DOC_LABEL: Record<string, string> = { pending: "Pending", verified: "Verified", rejected: "Rejected", superseded: "Superseded" };
@@ -73,6 +83,7 @@ export async function GET(req: Request) {
       case "profile": return NextResponse.json(await hr.profile(ctx, String(q.get("id") || ctx.person.id), { reveal: q.get("reveal") === "1" }));
       case "credentials": return NextResponse.json(await hr.credentialRegister(ctx));
       case "roster": return NextResponse.json(await hr.roster(ctx, q.get("week") || undefined));
+      case "retention": return NextResponse.json(await retentionReview(ctx));
       case "cases": return NextResponse.json(await hr.listCases(ctx));
       case "letter": return NextResponse.json(await hr.getLetter(ctx, String(q.get("id"))));
       case "myinfo": return new NextResponse(JSON.stringify(await myInformation(ctx), null, 2), { headers: {
@@ -123,7 +134,7 @@ async function state(ctx: Ctx) {
     });
     const meRow = peopleRows.find(r => r.p.id === ctx.person.id);
     return {
-      me: { ...shape(ctx.person, meRow?.dept ?? null), isManager: ctx.isManager, directReports: reports.length },
+      me: { ...shape(ctx.person, meRow?.dept ?? null), isManager: ctx.isManager, directReports: reports.length, notifyMode: ctx.person.notifyMode },
       people: peopleRows.map(r => shape(r.p, r.dept)),
       // Directory-level names for the cover picker and delegation (class P only; doc 08 §2).
       colleagues: isViewer ? [] : allPeople.filter(r => r.p.id !== ctx.person.id && r.p.onboardingStatus === "complete" && r.p.employmentStatus === "active")
@@ -204,6 +215,8 @@ export async function POST(req: Request) {
       // Later releases
       case "hr-contact": await hr.updateContact(ctx, String(body.id), body); break;
       case "hr-sensitive": await hr.updateSensitive(ctx, String(body.id), body); break;
+      case "notify-mode": await hr.setNotifyMode(ctx, body); break;
+      case "retention": await setRetention(ctx, body); break;
       case "optional-details": await hr.saveOptionalDetails(ctx, body); break;
       case "optional-details-withdraw": await hr.withdrawOptionalDetails(ctx); break;
       case "search": return NextResponse.json(await search(ctx, body.q));

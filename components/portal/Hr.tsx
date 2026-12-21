@@ -89,6 +89,15 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
             <dt>Emergency contact</dt><dd>{p.contacts[0] ? `${p.contacts[0].name} (${p.contacts[0].relationship}) ${p.contacts[0].phone}` : "—"}</dd>
           </dl>
           {self && <a className="badge" href="/api/hr?view=myinfo"><Download size={13} /> Download my information (POPIA)</a>}
+          {self && (<>
+            <h3>Email notifications</h3>
+            <label>How the portal emails you
+              <select value={(data.me as any).notifyMode ?? "immediate"} disabled={busy} onChange={e => post({ action: "notify-mode", mode: e.target.value })}>
+                <option value="immediate">As things happen</option>
+                <option value="digest">One summary a day</option>
+              </select></label>
+            <p className="muted-inline">With a daily summary, requests waiting for your decision arrive the next morning instead of at once. They are always on your Home page straight away.</p>
+          </>)}
         </section>
         <section className="card">
           <h3>Leave</h3>

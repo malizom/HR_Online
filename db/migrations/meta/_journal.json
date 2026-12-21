@@ -71,6 +71,13 @@
       "when": 1797871955329,
       "tag": "0009_r2_people_onboarding",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797873887431,
+      "tag": "0010_r2_notifications",
+      "breakpoints": true
     }
   ]
 }

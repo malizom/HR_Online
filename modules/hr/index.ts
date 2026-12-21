@@ -16,7 +16,7 @@ import { audit, logAccess } from "../audit";
 import { can } from "../permissions";
 import type { Ctx } from "../identity/actor";
 import { displayName } from "../people";
-import { enqueue } from "../notifications";
+import { NOTIFY_MODES, enqueue } from "../notifications";
 import { allowedActions, getInstance, startWorkflow, transition } from "../workflow/engine";
 import { directReportIds, resolveApprover } from "../workflow/routing";
 import { calendar, balancesFor, todayIn } from "../leave";
@@ -199,6 +199,7 @@ export async function updateContact(ctx: Ctx, personId: string, raw: unknown) {
   if (!r.success) throw new UserError("Check the contact details.");
   const d = r.data;
   await withFirm(ctx.firm.id, async tx => {
+    editable(await personOr404(tx, personId));
     // Only fields that were sent are changed (a partial update never blanks other details).
     const patch = Object.fromEntries(Object.entries({ phone: d.phone, preferredName: d.preferredName }).filter(([, v]) => v !== undefined));
     if (Object.keys(patch).length) await tx.update(schema.people).set({ ...patch, updatedAt: new Date() }).where(eq(schema.people.id, personId));
@@ -249,6 +250,24 @@ export async function saveOptionalDetails(ctx: Ctx, raw: unknown) {
   });
 }
 
+/** R1: how the person wants to be emailed. */
+export async function setNotifyMode(ctx: Ctx, raw: unknown) {
+  const r = z.object({ mode: z.enum(NOTIFY_MODES) }).safeParse(raw);
+  if (!r.success) throw new UserError("Choose how you want to be emailed.");
+  await withFirm(ctx.firm.id, async tx => {
+    await tx.update(schema.people).set({ notifyMode: r.data.mode, updatedAt: new Date() }).where(eq(schema.people.id, ctx.person.id));
+    // Switching back to immediate releases anything still held for a summary.
+    if (r.data.mode === "immediate") await tx.update(schema.notifications).set({ digest: false }).where(and(eq(schema.notifications.recipientId, ctx.person.id), eq(schema.notifications.status, "queued"), eq(schema.notifications.digest, true)));
+    await audit(tx, ctx.actor, "person.notify_mode", "person", ctx.person.id, { mode: r.data.mode });
+  });
+}
+
+/** P4: once someone has left, their record is kept as it stood. HR reactivates them first if a correction is needed. */
+function editable(p: Person) {
+  if (p.deactivatedAt) throw new UserError("This person has left, so their record is read-only. Reactivate them first if it must be corrected.");
+  return p;
+}
+
 /** D9: consent can be withdrawn at any time; the details are removed, not hidden. */
 export async function withdrawOptionalDetails(ctx: Ctx) {
   await withFirm(ctx.firm.id, async tx => {
@@ -264,6 +283,7 @@ export async function updateSensitive(ctx: Ctx, personId: string, raw: unknown) 
   if (!r.success) throw new UserError(r.error.issues[0]?.message ?? "Check the details.");
   const d = r.data, f = ctx.firm.id, enc = (v?: string) => (v ? encrypt(f, v) : undefined);
   await withFirm(f, async tx => {
+    editable(await personOr404(tx, personId));
     const values = Object.fromEntries(Object.entries({
       idNumberEnc: enc(d.idNumber), idNumberHmac: d.idNumber ? lookupHash(f, d.idNumber) : undefined, passportNoEnc: enc(d.passportNo), nationality: d.nationality,
       permitExpiry: d.permitExpiry, dateOfBirthEnc: enc(d.dateOfBirth), taxNumberEnc: enc(d.taxNumber), bankName: d.bankName, bankAccountEnc: enc(d.bankAccount),
@@ -295,6 +315,7 @@ export async function addEmploymentEvent(ctx: Ctx, raw: unknown) {
   const r = z.object({ personId: z.string().uuid(), kind: z.enum(schema.employmentEventKind.enumValues), effectiveDate: ISO, summary: z.string().trim().min(3).max(200) }).safeParse(raw);
   if (!r.success) throw new UserError("A date, type and summary are required.");
   await withFirm(ctx.firm.id, async tx => {
+    editable(await personOr404(tx, r.data.personId));
     await tx.insert(schema.employmentEvents).values({ firmId: ctx.firm.id, ...r.data, createdBy: ctx.person.id });
     await audit(tx, ctx.actor, "person.history", "person", r.data.personId, { kind: r.data.kind });
   });
@@ -334,7 +355,7 @@ export async function addCredential(ctx: Ctx, raw: unknown) {
   need(isAdmin(ctx) || (personId === ctx.person.id && SELF_KINDS.includes(r.data.kind)), "HR records admission and practising credentials.");
   if (r.data.issuedOn && r.data.expiresOn && r.data.expiresOn < r.data.issuedOn) throw new UserError("The expiry date is before the issue date.");
   return withFirm(ctx.firm.id, async tx => {
-    await personOr404(tx, personId);
+    editable(await personOr404(tx, personId));
     const [c] = await tx.insert(schema.credentials).values({ firmId: ctx.firm.id, personId, kind: r.data.kind, title: r.data.title, reference: r.data.reference ?? null,
       issuedOn: r.data.issuedOn ?? null, expiresOn: r.data.expiresOn ?? null, hours: r.data.hours ?? null, provider: r.data.provider ?? null, details: r.data.details ?? {},
       verifiedBy: isAdmin(ctx) ? ctx.person.id : null, verifiedAt: isAdmin(ctx) ? new Date() : null, createdBy: ctx.person.id }).returning();
@@ -1099,7 +1120,7 @@ export async function createPayrollInput(ctx: Ctx, raw: unknown) {
   const cents = toCents(r.data.amount);
   if (!cents || cents > 1_000_000_000) throw new UserError("Enter the amount in rands and cents, for example 1500.00.");
   return withFirm(ctx.firm.id, async tx => {
-    await personOr404(tx, r.data.personId);
+    editable(await personOr404(tx, r.data.personId));
     const route = await resolveApprover(tx, "leave", ctx.person.id, todayIn(ctx.firm.timezone));
     if (!route) throw new UserError("No second approver could be found. Set who you report to on the organogram first.");
     if (route.approverId === r.data.personId) throw new UserError("The person who would approve this is the person it is for. Ask another HR administrator to enter it.");
@@ -1144,7 +1165,7 @@ export async function recordAttendance(ctx: Ctx, raw: unknown) {
   if (!r.success) throw new UserError("Choose the person, date and status.");
   if (r.data.date > todayIn(ctx.firm.timezone)) throw new UserError("Attendance can only be recorded for today or earlier.");
   await withFirm(ctx.firm.id, async tx => {
-    await personOr404(tx, r.data.personId);
+    editable(await personOr404(tx, r.data.personId));
     await tx.insert(schema.attendanceRecords).values({ firmId: ctx.firm.id, personId: r.data.personId, date: r.data.date, status: r.data.status, note: r.data.note ?? null, createdBy: ctx.person.id })
       .onConflictDoUpdate({ target: [schema.attendanceRecords.firmId, schema.attendanceRecords.personId, schema.attendanceRecords.date],
         set: { status: r.data.status, note: r.data.note ?? null, updatedAt: new Date() } });

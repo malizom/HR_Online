@@ -8,6 +8,7 @@ import { schema, withFirm, type Tx } from "@/lib/db";
 import { UserError } from "@/lib/storage";
 import type { Person } from "@/db/schema";
 import { audit } from "../audit";
+import { decisionLinks } from "./email-actions";
 import { enqueue, cancelQueued } from "../notifications";
 import { allowedActions, getInstance, startWorkflow, transition } from "../workflow/engine";
 import { resolveApprover, directReportIds } from "../workflow/routing";
@@ -289,7 +290,7 @@ export async function workingDaysAfter(tx: Tx, from: ISODate, n: number) {
 async function scheduleEscalation(tx: Tx, ctx: Ctx, requestId: string, approverId: string, payload: Record<string, unknown>) {
   const today = todayIn(ctx.firm.timezone);
   const [approver] = await tx.select().from(schema.people).where(eq(schema.people.id, approverId));
-  await enqueue(tx, { firmId: ctx.firm.id, recipientId: approverId, templateKey: "leave.reminder", payload, dedupeKey: `leave:${requestId}:remind:3`, sendAfter: await workingDaysAfter(tx, today, 3) });
+  await enqueue(tx, { firmId: ctx.firm.id, recipientId: approverId, templateKey: "leave.reminder", payload: { ...payload, ...decisionLinks(ctx.firm.id, String(payload.link ?? ""), requestId, approverId) }, dedupeKey: `leave:${requestId}:remind:3`, sendAfter: await workingDaysAfter(tx, today, 3) });
   const admins = await tx.select().from(schema.people).where(and(eq(schema.people.role, "admin"), eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt)));
   for (const a of admins) if (a.id !== approverId) await enqueue(tx, { firmId: ctx.firm.id, recipientId: a.id, templateKey: "leave.escalated",
     payload: { ...payload, approver: approver ? displayName(approver) : "the approver" }, dedupeKey: `leave:${requestId}:remind:5:${a.id}`, sendAfter: await workingDaysAfter(tx, today, 5) });
@@ -351,7 +352,7 @@ export async function requestLeave(ctx: Ctx, raw: unknown, portalUrl: string) {
     const payload = { requester: displayName(person), type: p.type.label, start: longDate(p.start), end: longDate(p.end), days: p.total, link: portalUrl };
     if (coverPerson) await enqueue(tx, { firmId: ctx.firm.id, recipientId: coverPerson.id, templateKey: "cover.requested", payload, dedupeKey: `leave:${req.id}:cover:${coverPerson.id}` });
     else {
-      await enqueue(tx, { firmId: ctx.firm.id, recipientId: route.approverId, templateKey: "leave.submitted", payload, dedupeKey: `leave:${req.id}:submitted` });
+      await enqueue(tx, { firmId: ctx.firm.id, recipientId: route.approverId, templateKey: "leave.submitted", payload: { ...payload, ...decisionLinks(ctx.firm.id, portalUrl, req.id, route.approverId) }, dedupeKey: `leave:${req.id}:submitted` });
       await scheduleEscalation(tx, ctx, req.id, route.approverId, payload);
     }
     return { ...req, preview: p };
@@ -452,7 +453,8 @@ export async function decideLeave(ctx: Ctx, requestId: string, statusOrAction: s
         break;
       }
       case "accept_cover":
-        await notify(updated.assigneeId, "leave.submitted", "submitted");
+        if (updated.assigneeId && updated.assigneeId !== ctx.person.id) await enqueue(tx, { firmId: ctx.firm.id, recipientId: updated.assigneeId, templateKey: "leave.submitted",
+          payload: { ...payload, ...decisionLinks(ctx.firm.id, opts.portalUrl ?? "", row.r.id, updated.assigneeId) }, dedupeKey: `leave:${row.r.id}:submitted` });
         if (updated.assigneeId) await scheduleEscalation(tx, ctx, row.r.id, updated.assigneeId, payload);
         break;
       case "decline_cover":

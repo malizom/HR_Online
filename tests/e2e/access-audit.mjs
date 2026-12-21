@@ -67,12 +67,13 @@ const ADMIN_WRITES = [
   { action: "attendance", personId: sarah, date: "2026-11-02", status: "office" },
   { action: "agreement", personId: sarah, kind: "confidentiality", title: "x", body: "y" },
   { action: "reactivate", id: sarah }, { action: "invite-all" },
+  { action: "retention", class: "employment_record", years: 9 },
   { action: "policy-publish", title: "Fake notice", body: "Not a real notice.", notice: "bcea_rights" }, { action: "review-start", personId: sarah, period: "2026 H2", due: D },
   { action: "delegate", delegatorId: matodzi, delegateId: pieter, start: D, end: D },
   { action: "leave", type: "annual", start: D, end: D, personId: sarah },
   ...IDOR,
 ];
-const ADMIN_READS = [`?view=person&id=${sarah}`, "?view=audit", `?view=profile&id=${sarah}&reveal=1`, "?view=credentials", "?view=cases", `?file=${sarahDoc}`];
+const ADMIN_READS = ["?view=retention", `?view=person&id=${sarah}`, "?view=audit", `?view=profile&id=${sarah}&reveal=1`, "?view=credentials", "?view=cases", `?file=${sarahDoc}`];
 let bad = 0;
 const flag = (who, what, r) => { bad++; console.log(`✗ ${who}: ${what} -> ${r.status} ${JSON.stringify(r.body).slice(0, 160)}`); };
 for (const [who, email] of [["staff", "pieter.paralegal@demo.test"], ["manager", "eduan.kapp@demo.test"], ["reception", "naledi.reception@demo.test"], ["new starter", "thabo.newstarter@demo.test"]]) {

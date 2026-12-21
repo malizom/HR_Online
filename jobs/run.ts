@@ -8,7 +8,7 @@
 import { eq } from "drizzle-orm";
 import { closeDb, platformDb, schema } from "@/lib/db";
 import type { Firm } from "@/lib/tenancy";
-import { dispatchDue } from "@/modules/notifications";
+import { dispatchDigests, dispatchDue } from "@/modules/notifications";
 import { activateStarters, offboardDue } from "@/modules/admin";
 import { credentialReminders } from "@/modules/hr";
 import { seedDemoIfEmpty } from "@/db/seed/demo-activity";
@@ -27,6 +27,7 @@ const JOBS: Record<string, Job> = {
   accrue: firm => accrueAll(firm.id, today(firm)),
   "rebuild-balances": firm => rebuildBalances(firm.id, today(firm)),
   "credential-reminders": firm => credentialReminders(firm.id, today(firm)),   // F2 (R2): 90/60/30/7-day expiry reminders
+  digest: firm => dispatchDigests(firm),                                        // R1 (R2): one daily summary for people who chose it
   dispatch: firm => dispatchDue(firm),
 };
 
