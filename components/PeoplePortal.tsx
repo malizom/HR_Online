@@ -239,7 +239,7 @@ export default function PeoplePortal() {
             {page === "Settings" && <Settings data={data} post={post} busy={busy} />}
             {page === "Audit" && <Audit data={data} />}
             {page === "Requests" && <Requests data={data} post={post} busy={busy} />}
-            {page === "Roster" && <Roster data={data} />}
+            {page === "Roster" && <Roster data={data} post={post} busy={busy} />}
             {page === "Policies" && <Policies data={data} post={post} busy={busy} />}
             {page === "Performance" && <Performance data={data} post={post} busy={busy} />}
             {page === "Credentials" && <Credentials data={data} post={post} busy={busy} />}

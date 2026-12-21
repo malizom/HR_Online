@@ -9,6 +9,7 @@ import { z } from "zod";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { getBytes, putBytes, UserError } from "@/lib/storage";
 import { decrypt, encrypt, lookupHash } from "@/lib/crypto";
+import { formatRand, fromCents, toCents } from "@/lib/money";
 import type { Person } from "@/db/schema";
 import { audit, logAccess } from "../audit";
 import { can } from "../permissions";
@@ -161,6 +162,7 @@ export async function profile(ctx: Ctx, personId: string, opts: { reveal?: boole
       assets: assigned.map(({ a, asset }) => ({ id: a.id, tag: asset.tag, type: asset.type, description: asset.description, assignedAt: a.assignedAt, receipt: !!a.receiptConfirmedAt, returnedAt: a.returnedAt })),
       requests: reqs.map(({ r, w }) => ({ id: r.id, kind: r.kind, title: r.title, state: w?.state ?? "", created: r.createdAt })),
       letters: letterRows.map(l => ({ id: l.id, title: l.title, created: l.createdAt })),
+      agreements: seesPrivate ? await listAgreements(tx, ctx, p.id) : [], deactivated: !!p.deactivatedAt,
       offboarding: offb[0] ? { id: offb[0].id, type: offb[0].type, lastWorkingDay: offb[0].lastWorkingDay } : null,
       balances: balances.map(b => ({ code: b.code, label: b.label, available: b.available, taken: b.taken, projected: b.projected })),
     };
@@ -321,11 +323,11 @@ const APPROVAL_KINDS = ["work_arrangement", "overtime", "expense", "coi_declarat
 const SERVICE_KINDS = ["employment_letter", "certificate_of_service", "uif_forms", "hr_query"] as const;
 export const REQUEST_LABEL: Record<string, string> = {
   work_arrangement: "Remote / hybrid / flexi", overtime: "Overtime", training: "Training request", expense: "Expense claim", employment_letter: "Employment letter",
-  certificate_of_service: "Certificate of service", uif_forms: "UIF forms", hr_query: "HR query", coi_declaration: "Conflict-of-interest declaration",
+  certificate_of_service: "Certificate of service", uif_forms: "UIF forms", hr_query: "HR query", coi_declaration: "Conflict-of-interest declaration", record_update: "Correct my record",
 };
 const RequestInput = z.object({
   kind: z.enum(schema.requestKind.enumValues), title: opt(z.string().trim().max(120)), dateFrom: opt(ISO), dateTo: opt(ISO),
-  amount: z.coerce.number().min(0).max(1_000_000).optional(), hours: z.coerce.number().min(0).max(200).optional(), matterRef: opt(z.string().trim().max(60)),
+  amount: z.union([z.string(), z.number()]).optional(), hours: z.coerce.number().min(0).max(200).optional(), matterRef: opt(z.string().trim().max(60)),
   details: z.record(z.string(), z.string()).default({}),
 });
 
@@ -334,12 +336,15 @@ export async function createRequest(ctx: Ctx, raw: unknown) {
   const r = RequestInput.safeParse(raw);
   if (!r.success) throw new UserError("Check the request details.");
   const d = r.data;
-  if (d.kind === "expense" && !d.amount) throw new UserError("Enter the amount claimed.");
+  // U10: amounts are validated as whole cents (at most two decimals, R1 000 000 ceiling).
+  const cents = toCents(d.amount);
+  if (d.amount !== undefined && d.amount !== "" && (cents === null || cents > 100_000_000)) throw new UserError("Enter the amount in rands and cents, for example 412.80.");
+  if (d.kind === "expense" && !cents) throw new UserError("Enter the amount claimed.");
   if (d.kind === "overtime" && !d.hours) throw new UserError("Enter the overtime hours.");
   if (d.kind === "work_arrangement" && !d.dateFrom) throw new UserError("Choose the date(s) of the arrangement.");
   return withFirm(ctx.firm.id, async tx => {
     const title = d.title || REQUEST_LABEL[d.kind];
-    const [req] = await tx.insert(schema.hrRequests).values({ firmId: ctx.firm.id, personId: ctx.person.id, kind: d.kind, title, details: d.details, amount: d.amount ?? null,
+    const [req] = await tx.insert(schema.hrRequests).values({ firmId: ctx.firm.id, personId: ctx.person.id, kind: d.kind, title, details: d.details, amount: cents ? fromCents(cents) : null,
       hours: d.hours ?? null, dateFrom: d.dateFrom ?? null, dateTo: d.dateTo ?? d.dateFrom ?? null, matterRef: d.matterRef ?? null, createdBy: ctx.person.id }).returning();
     let key = "hr_service", assignee: string | null = null;
     if ((APPROVAL_KINDS as readonly string[]).includes(d.kind) || d.kind === "training") {
@@ -381,6 +386,9 @@ export async function attachReceipt(ctx: Ctx, requestId: string, documentId: str
   await withFirm(ctx.firm.id, async tx => {
     const [r] = await tx.select().from(schema.hrRequests).where(eq(schema.hrRequests.id, requestId));
     if (!r || r.personId !== ctx.person.id) throw new UserError("Request not found.", 404);
+    // U9: the approver decided on the receipt they saw, so it cannot be swapped afterwards.
+    const inst = await getInstance(tx, "hr_request", r.id);
+    if (inst && inst.state !== "pending_approval") throw new UserError("This claim has already been decided, so its receipt can no longer be changed. Submit a new claim instead.");
     await tx.update(schema.hrRequests).set({ receiptDocumentId: documentId, updatedAt: new Date() }).where(eq(schema.hrRequests.id, r.id));
     await audit(tx, ctx.actor, "request.receipt", "hr_request", r.id);
   });
@@ -397,7 +405,7 @@ export async function listRequests(tx: Tx, ctx: Ctx) {
   return rows.map(({ r, w }) => ({
     id: r.id, kind: r.kind, kindLabel: REQUEST_LABEL[r.kind], title: r.title, owner: r.personId, name: names.get(r.personId) ?? "", state: w.state,
     assignee: w.assigneeId ? names.get(w.assigneeId) ?? "" : "HR", dateFrom: r.dateFrom, dateTo: r.dateTo, amount: r.amount, hours: r.hours, matterRef: r.matterRef ?? "",
-    details: r.details as Record<string, string>, response: r.response ?? "", letterId: r.letterId, paid: !!r.paidAt, hasReceipt: !!r.receiptDocumentId,
+    details: r.details as Record<string, string>, response: r.response ?? "", letterId: r.letterId, paid: !!r.paidAt, completed: !!r.completedCredentialId, hasReceipt: !!r.receiptDocumentId,
     receiptId: r.personId === ctx.person.id || isAdmin(ctx) ? r.receiptDocumentId : null, created: r.createdAt,
     actions: allowedActions(w, ctx.person.id, ctx.person.role, r.personId),
   }));
@@ -556,13 +564,13 @@ export async function listCases(ctx: Ctx) {
     const rows = await tx.select().from(schema.hrCases).where(sql`${ctx.person.id}::uuid = any(${schema.hrCases.officerIds})`).orderBy(desc(schema.hrCases.createdAt));
     for (const c of rows) await logAccess(tx, ctx.actor, "hr_case", c.id, "view");
     return rows.map(c => ({ id: c.id, caseNo: c.caseNo, personId: c.personId, person: names.get(c.personId) ?? "", kind: c.kind, summary: c.summary, status: c.status,
-      officers: c.officerIds.map(o => names.get(o) ?? ""), notes: (c.notes as { at: string; by: string; text: string }[]).map(n => ({ ...n, by: names.get(n.by) ?? "" })), opened: c.createdAt }));
+      officers: c.officerIds.map(o => names.get(o) ?? ""), officerIds: c.officerIds, nextReviewDate: c.nextReviewDate, notes: (c.notes as { at: string; by: string; text: string }[]).map(n => ({ ...n, by: names.get(n.by) ?? "" })), opened: c.createdAt }));
   });
 }
 
 export async function caseCommand(ctx: Ctx, raw: unknown) {
   need(can(who(ctx), "cases.open"));
-  const r = z.object({ op: z.enum(["open", "note", "close", "letter"]), id: z.string().uuid().optional(), personId: z.string().uuid().optional(),
+  const r = z.object({ op: z.enum(["open", "note", "close", "letter", "reassign", "review"]), nextReviewDate: opt(ISO), id: z.string().uuid().optional(), personId: z.string().uuid().optional(),
     kind: z.enum(schema.caseKind.enumValues).optional(), summary: opt(z.string().trim().max(500)), officerIds: z.array(z.string().uuid()).optional(),
     text: opt(z.string().trim().max(4000)), template: z.enum(["hearing_notice", "grievance_acknowledgement", "outcome_letter"]).optional(), extra: z.record(z.string(), z.string()).default({}) }).safeParse(raw);
   if (!r.success) throw new UserError("Check the case details.");
@@ -580,6 +588,24 @@ export async function caseCommand(ctx: Ctx, raw: unknown) {
     const [c] = await tx.select().from(schema.hrCases).where(eq(schema.hrCases.id, d.id!));
     if (!c || !c.officerIds.includes(ctx.person.id)) throw new UserError("Case not found.", 404); // invisible to non-officers, even admins
     await logAccess(tx, ctx.actor, "hr_case", c.id, "view");
+    if (d.op === "reassign") {
+      // U5: the new list replaces the old one, so anyone left off loses access at once. Officers must be HR administrators,
+      // never the person the case is about, and at least one must remain.
+      const admins = new Set((await tx.select({ id: schema.people.id }).from(schema.people).where(and(eq(schema.people.role, "admin"), isNull(schema.people.deactivatedAt)))).map(a => a.id));
+      const officers = [...new Set(d.officerIds ?? [])].filter(o => o !== c.personId);
+      if (!officers.length) throw new UserError("A case needs at least one officer.");
+      if (officers.some(o => !admins.has(o))) throw new UserError("Case officers must be active HR administrators.");
+      const names = await nameMap(tx);
+      await tx.update(schema.hrCases).set({ officerIds: officers, updatedAt: new Date(),
+        notes: [...(c.notes as unknown[]), { at: new Date().toISOString(), by: ctx.person.id, text: `Officers changed to: ${officers.map(o => names.get(o)).join(", ")}` }] }).where(eq(schema.hrCases.id, c.id));
+      await audit(tx, ctx.actor, "case.reassign", "hr_case", c.id, { officers: officers.length });
+      return {};
+    }
+    if (d.op === "review") {
+      await tx.update(schema.hrCases).set({ nextReviewDate: d.nextReviewDate ?? null, updatedAt: new Date() }).where(eq(schema.hrCases.id, c.id));
+      await audit(tx, ctx.actor, "case.review", "hr_case", c.id);
+      return {};
+    }
     if (d.op === "note") {
       if (!d.text) throw new UserError("Write the note.");
       await tx.update(schema.hrCases).set({ notes: [...(c.notes as unknown[]), { at: new Date().toISOString(), by: ctx.person.id, text: d.text }], updatedAt: new Date() }).where(eq(schema.hrCases.id, c.id));
@@ -771,12 +797,18 @@ export async function roster(ctx: Ctx, weekStart?: string) {
       .where(and(eq(schema.hrRequests.kind, "work_arrangement"), eq(schema.workflowInstances.state, "approved"), lte(schema.hrRequests.dateFrom, days[4]), gte(schema.hrRequests.dateTo, days[0])));
     const hol = await tx.select().from(schema.publicHolidays).where(and(gte(schema.publicHolidays.observedDate, days[0]), lte(schema.publicHolidays.observedDate, days[4])));
     const away = new Set((leave.rows as { person_id: string; date: string }[]).map(x => `${x.person_id}|${x.date}`));
+    // U1: a recorded attendance status for the day overrides the planned one.
+    const recorded = new Map((await tx.select().from(schema.attendanceRecords).where(and(gte(schema.attendanceRecords.date, days[0]), lte(schema.attendanceRecords.date, days[4]))))
+      .map(a => [`${a.personId}|${a.date}`, a.status]));
+    const RECORDED: Record<string, string> = { office: "Office", remote: "Remote", court: "Court", absent: "Absent" };
     return {
+      canRecord: can(who(ctx), "attendance.record"), today,
       days: days.map(d => ({ date: d, label: longDate(d), holiday: hol.find(h => h.observedDate === d)?.name ?? "" })),
       people: people.map(p => ({ id: p.id, name: displayName(p), title: p.jobTitle ?? "", cells: days.map(d => {
         if (hol.some(h => h.observedDate === d)) return "Holiday";
         if (!(p.workPattern?.length ? p.workPattern : [1, 2, 3, 4, 5]).includes(((new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7) + 1)) return "Not working";
         if (away.has(`${p.id}|${d}`)) return "Away";
+        if (recorded.has(`${p.id}|${d}`)) return `${RECORDED[recorded.get(`${p.id}|${d}`)!]} ✓`;
         const a = arr.find(x => x.r.personId === p.id && x.r.dateFrom! <= d && x.r.dateTo! >= d);
         if (a) return (a.r.details as Record<string, string>).mode === "court" ? `Court${(a.r.details as Record<string, string>).where ? ` — ${(a.r.details as Record<string, string>).where}` : ""}` : "Remote";
         return "Office";
@@ -815,7 +847,15 @@ export async function payrollChanges(ctx: Ctx, raw: unknown) {
       if (when < from || when > to) continue;
       const p = people.find(x => x.id === q.personId)!;
       if (q.kind === "overtime") add(p, "Overtime", q.title, `${q.hours} hours`);
-      else add(p, "Reimbursement", `${q.title}${q.matterRef ? ` (${q.matterRef})` : ""}${w.state === "paid" ? " — already paid" : ""}`, `R ${Number(q.amount).toFixed(2)}`);
+      else add(p, "Reimbursement", `${q.title}${q.matterRef ? ` (${q.matterRef})` : ""}${w.state === "paid" ? " — already paid" : ""}`, formatRand(toCents(q.amount) ?? 0));
+    }
+    // U4: approved payroll inputs effective in the period.
+    const inputs = await tx.select({ i: schema.payrollInputs, w: schema.workflowInstances }).from(schema.payrollInputs)
+      .innerJoin(schema.workflowInstances, eq(schema.workflowInstances.id, schema.payrollInputs.workflowInstanceId))
+      .where(and(eq(schema.workflowInstances.state, "approved"), gte(schema.payrollInputs.effectiveDate, from), lte(schema.payrollInputs.effectiveDate, to)));
+    for (const { i } of inputs) {
+      const p = people.find(x => x.id === i.personId)!;
+      add(p, PAYROLL_INPUT_LABEL[i.kind], `${i.reference ?? PAYROLL_INPUT_LABEL[i.kind]}${i.recurring ? " — recurring from" : " — once-off,"} ${longDate(i.effectiveDate)}`, formatRand(toCents(i.amount) ?? 0));
     }
     await audit(tx, ctx.actor, "export.payroll_changes", "export", null, { from, to, lines: lines.length });
     void names;
@@ -855,12 +895,24 @@ export async function reminders(tx: Tx, ctx: Ctx) {
       out.push({ text: r.kind === "probation" ? `Probation decision for ${r.name} due ${longDate(r.due)}` : `${r.period}: ${r.state === "self_assessment" ? "your self-assessment" : r.state === "manager_review" ? `feedback for ${r.name}` : "acknowledge your review"}`,
         page: "Performance", level: r.due < today ? "alert" : diffDays(today, r.due) <= 14 ? "warn" : "info" });
   }
+  if (isAdmin(ctx)) {
+    // U5: says only that a review is due; the case itself stays behind the officer check.
+    const due = await tx.select({ id: schema.hrCases.id }).from(schema.hrCases).where(and(sql`${ctx.person.id}::uuid = any(${schema.hrCases.officerIds})`,
+      eq(schema.hrCases.status, "open"), lte(schema.hrCases.nextReviewDate, today)));
+    if (due.length) out.push({ text: `${due.length} HR case review${due.length > 1 ? "s are" : " is"} due`, page: "HR cases", level: "warn" });
+  }
+  for (const a of await listAgreements(tx, ctx, ctx.person.id)) if (!a.acknowledgedAt)
+    out.push({ text: `Read and acknowledge: ${a.title}${a.dueDate ? ` by ${longDate(a.dueDate)}` : ""}`, page: "My profile", level: a.dueDate && a.dueDate < today ? "alert" : "warn" });
+  for (const pi of await listPayrollInputs(tx, ctx)) if (pi.actions.includes("approve"))
+    out.push({ text: `Payroll input for ${pi.name} is waiting for your approval`, page: "Requests", level: "info" });
   for (const p of await listPolicies(tx, ctx)) if (!p.acknowledgedAt) out.push({ text: `Read and acknowledge: ${p.title} (v${p.version})`, page: "Policies", level: "warn" });
   for (const a of (await assetRegister(tx, ctx)).mine) if (!a.receipt) out.push({ text: `Confirm you received ${a.tag} — ${a.description}`, page: "My profile", level: "info" });
   for (const o of await listOffboardings(tx, ctx)) for (const h of o.handovers) if (h.toPersonId === ctx.person.id && !h.accepted)
     out.push({ text: `Accept handover of ${h.matterRef} from ${o.name}`, page: "Offboarding", level: "warn" });
-  for (const q of await listRequests(tx, ctx)) if (q.actions.some(a => ["approve", "approve_manager", "start", "complete"].includes(a)))
-    out.push({ text: `${q.kindLabel} from ${q.name} is waiting for you`, page: "Requests", level: "info" });
+  for (const q of await listRequests(tx, ctx)) {
+    if (q.owner === ctx.person.id) { if (q.actions.includes("complete")) out.push({ text: `Upload proof of completion for ${q.title}`, page: "Requests", level: "info" }); }
+    else if (q.actions.some(a => ["approve", "approve_manager", "start", "complete"].includes(a))) out.push({ text: `${q.kindLabel} from ${q.name} is waiting for you`, page: "Requests", level: "info" });
+  }
   return out;
 }
 
@@ -884,3 +936,129 @@ export async function credentialReminders(firmId: string, today: string) {
   });
 }
 
+
+// =====================================================================================================================
+// Build-pack additions (scope register section 10)
+// =====================================================================================================================
+
+// ---- U3: close an approved training request with proof of completion; creates the course record HR verifies.
+export async function completeTraining(ctx: Ctx, requestId: string, raw: unknown) {
+  const r = z.object({ documentId: z.string().uuid(), completedOn: ISO, hours: z.coerce.number().min(0).max(500).optional(), provider: opt(z.string().trim().max(80)) }).safeParse(raw);
+  if (!r.success) throw new UserError("Upload the certificate and give the completion date.");
+  await withFirm(ctx.firm.id, async tx => {
+    const [req] = await tx.select().from(schema.hrRequests).where(eq(schema.hrRequests.id, requestId));
+    if (!req || req.personId !== ctx.person.id || req.kind !== "training") throw new UserError("Request not found.", 404);
+    const [doc] = await tx.select().from(schema.documents).where(eq(schema.documents.id, r.data.documentId));
+    if (!doc || doc.personId !== ctx.person.id) throw new UserError("Certificate not found.", 404);
+    const inst = await getInstance(tx, "hr_request", req.id);
+    if (!inst) throw new UserError("Request not found.", 404);
+    await transition(tx, { instance: inst, action: "complete", actor: ctx.actor, actorRole: ctx.person.role, ownerId: req.personId, comment: null });
+    const details = req.details as Record<string, string>;
+    const [cred] = await tx.insert(schema.credentials).values({ firmId: ctx.firm.id, personId: req.personId, kind: "course", title: req.title,
+      issuedOn: r.data.completedOn, hours: r.data.hours ?? null, provider: r.data.provider ?? details.provider ?? null, documentId: doc.id,
+      details: { trainingRequestId: req.id }, createdBy: ctx.person.id }).returning();
+    await tx.update(schema.hrRequests).set({ completionDocumentId: doc.id, completedCredentialId: cred.id, updatedAt: new Date() }).where(eq(schema.hrRequests.id, req.id));
+    await audit(tx, ctx.actor, "request.training_complete", "hr_request", req.id, { credentialId: cred.id });
+  });
+}
+
+// ---- U4: payroll inputs. Entered by HR; approved by whoever the person entering it reports to (organogram), never by themselves.
+export const PAYROLL_INPUT_LABEL: Record<string, string> = { allowance: "Allowance", deduction: "Deduction", salary_change: "Salary change", bonus: "Bonus", other: "Other payroll input" };
+
+export async function createPayrollInput(ctx: Ctx, raw: unknown) {
+  need(can(who(ctx), "payroll.changes"));
+  const r = z.object({ personId: z.string().uuid(), kind: z.enum(schema.payrollInputKind.enumValues), effectiveDate: ISO, amount: z.union([z.string(), z.number()]),
+    recurring: z.boolean().default(false), reference: opt(z.string().trim().max(60)), notes: opt(z.string().trim().max(500)) }).safeParse(raw);
+  if (!r.success) throw new UserError("Choose the person, type, date and amount.");
+  const cents = toCents(r.data.amount);
+  if (!cents || cents > 1_000_000_000) throw new UserError("Enter the amount in rands and cents, for example 1500.00.");
+  return withFirm(ctx.firm.id, async tx => {
+    await personOr404(tx, r.data.personId);
+    const route = await resolveApprover(tx, "leave", ctx.person.id, todayIn(ctx.firm.timezone));
+    if (!route) throw new UserError("No second approver could be found. Set who you report to on the organogram first.");
+    if (route.approverId === r.data.personId) throw new UserError("The person who would approve this is the person it is for. Ask another HR administrator to enter it.");
+    const [pi] = await tx.insert(schema.payrollInputs).values({ firmId: ctx.firm.id, personId: r.data.personId, kind: r.data.kind, effectiveDate: r.data.effectiveDate,
+      amount: fromCents(cents), recurring: r.data.recurring, reference: r.data.reference ?? null, notes: r.data.notes ?? null, createdBy: ctx.person.id }).returning();
+    const inst = await startWorkflow(tx, ctx.actor, "payroll_input", "payroll_input", pi.id, { assigneeId: route.approverId });
+    await tx.update(schema.payrollInputs).set({ workflowInstanceId: inst.id }).where(eq(schema.payrollInputs.id, pi.id));
+    await audit(tx, ctx.actor, "payroll_input.create", "payroll_input", pi.id, { personId: pi.personId, kind: pi.kind }); // no amounts in the audit trail
+    await enqueue(tx, { firmId: ctx.firm.id, recipientId: route.approverId, templateKey: "request.submitted",
+      payload: { requester: displayName(ctx.person), kind: "payroll input", title: PAYROLL_INPUT_LABEL[pi.kind] }, dedupeKey: `payin:${pi.id}:submitted` });
+    return pi;
+  });
+}
+
+export async function decidePayrollInput(ctx: Ctx, id: string, action: string, comment?: string) {
+  await withFirm(ctx.firm.id, async tx => {
+    const [pi] = await tx.select().from(schema.payrollInputs).where(eq(schema.payrollInputs.id, id));
+    if (!pi) throw new UserError("Payroll input not found.", 404);
+    const inst = await getInstance(tx, "payroll_input", pi.id);
+    if (!inst) throw new UserError("Payroll input not found.", 404);
+    // The owner of the workflow is the person who entered it: they can withdraw it but never approve it.
+    await transition(tx, { instance: inst, action, actor: ctx.actor, actorRole: ctx.person.role, ownerId: pi.createdBy ?? "", comment: comment ?? null });
+  });
+}
+
+/** Visible to HR and to the assigned approver only. */
+export async function listPayrollInputs(tx: Tx, ctx: Ctx) {
+  const names = await nameMap(tx);
+  const rows = await tx.select({ i: schema.payrollInputs, w: schema.workflowInstances }).from(schema.payrollInputs)
+    .innerJoin(schema.workflowInstances, eq(schema.workflowInstances.id, schema.payrollInputs.workflowInstanceId))
+    .where(isAdmin(ctx) ? undefined : eq(schema.workflowInstances.assigneeId, ctx.person.id)).orderBy(desc(schema.payrollInputs.createdAt));
+  return rows.map(({ i, w }) => ({ id: i.id, personId: i.personId, name: names.get(i.personId) ?? "", kind: i.kind, kindLabel: PAYROLL_INPUT_LABEL[i.kind], effectiveDate: i.effectiveDate,
+    amount: formatRand(toCents(i.amount) ?? 0), recurring: i.recurring, reference: i.reference ?? "", notes: i.notes ?? "", state: w.state,
+    enteredBy: i.createdBy ? names.get(i.createdBy) ?? "" : "", approver: w.assigneeId ? names.get(w.assigneeId) ?? "" : "",
+    actions: allowedActions(w, ctx.person.id, ctx.person.role, i.createdBy ?? "") }));
+}
+
+// ---- U1: optional daily attendance record. One row per person per day; recording again corrects it.
+export async function recordAttendance(ctx: Ctx, raw: unknown) {
+  need(can(who(ctx), "attendance.record"));
+  const r = z.object({ personId: z.string().uuid(), date: ISO, status: z.enum(schema.attendanceStatus.enumValues), note: opt(z.string().trim().max(200)) }).safeParse(raw);
+  if (!r.success) throw new UserError("Choose the person, date and status.");
+  if (r.data.date > todayIn(ctx.firm.timezone)) throw new UserError("Attendance can only be recorded for today or earlier.");
+  await withFirm(ctx.firm.id, async tx => {
+    await personOr404(tx, r.data.personId);
+    await tx.insert(schema.attendanceRecords).values({ firmId: ctx.firm.id, personId: r.data.personId, date: r.data.date, status: r.data.status, note: r.data.note ?? null, createdBy: ctx.person.id })
+      .onConflictDoUpdate({ target: [schema.attendanceRecords.firmId, schema.attendanceRecords.personId, schema.attendanceRecords.date],
+        set: { status: r.data.status, note: r.data.note ?? null, updatedAt: new Date() } });
+    await audit(tx, ctx.actor, "attendance.record", "person", r.data.personId, { date: r.data.date, status: r.data.status });
+  });
+}
+
+// ---- U2: issue a contract, amendment, NDA or restraint to one person for acknowledgement by a due date (evidence as in S1).
+export const AGREEMENT_LABEL: Record<string, string> = { contract: "Employment contract", amendment: "Contract amendment", nda: "Confidentiality undertaking", restraint: "Restraint of trade" };
+
+export async function issueAgreement(ctx: Ctx, raw: unknown) {
+  need(can(who(ctx), "policies.manage"));
+  const r = z.object({ personId: z.string().uuid(), category: z.enum(["contract", "amendment", "nda", "restraint"]), title: z.string().trim().min(3).max(120),
+    body: z.string().trim().min(10).max(50_000), dueDate: opt(ISO) }).safeParse(raw);
+  if (!r.success) throw new UserError("Choose the person and type, and give a title and the text.");
+  return withFirm(ctx.firm.id, async tx => {
+    const p = await personOr404(tx, r.data.personId);
+    const title = `${AGREEMENT_LABEL[r.data.category]}: ${r.data.title}`;
+    const prior = await tx.select().from(schema.ackDocuments).where(and(eq(schema.ackDocuments.kind, "contract"), eq(schema.ackDocuments.personId, p.id),
+      eq(schema.ackDocuments.title, title), isNull(schema.ackDocuments.supersededById)));
+    const bytes = Buffer.from(r.data.body, "utf8");
+    const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+    const blobPath = `${ctx.firm.id}/acks/${p.id}/${sha256}.md`;
+    await putBytes(ctx.firm.id, blobPath, bytes, "text/markdown");
+    const [doc] = await tx.insert(schema.ackDocuments).values({ firmId: ctx.firm.id, kind: "contract", personId: p.id, title, version: (prior[0]?.version ?? 0) + 1,
+      blobPath, sha256, dueDate: r.data.dueDate ?? null, createdBy: ctx.person.id }).returning();
+    for (const o of prior) await tx.update(schema.ackDocuments).set({ supersededById: doc.id, updatedAt: new Date() }).where(eq(schema.ackDocuments.id, o.id));
+    await enqueue(tx, { firmId: ctx.firm.id, recipientId: p.id, templateKey: "ack.issued", payload: { title: doc.title, firm: ctx.firm.displayName }, dedupeKey: `ack:${doc.id}` });
+    await audit(tx, ctx.actor, "agreement.issue", "ack_document", doc.id, { personId: p.id, category: r.data.category, version: doc.version });
+    return doc;
+  });
+}
+
+/** Agreements issued to one person, with their acknowledgement. Callers check who may see them (the person and HR). */
+export async function listAgreements(tx: Tx, ctx: Ctx, personId: string) {
+  const rows = await tx.select({ a: schema.ackDocuments, ack: schema.acknowledgements }).from(schema.ackDocuments)
+    .leftJoin(schema.acknowledgements, and(eq(schema.acknowledgements.ackDocumentId, schema.ackDocuments.id), eq(schema.acknowledgements.personId, personId)))
+    .where(and(eq(schema.ackDocuments.kind, "contract"), eq(schema.ackDocuments.personId, personId), isNull(schema.ackDocuments.supersededById))).orderBy(desc(schema.ackDocuments.issuedAt));
+  const out = [];
+  for (const { a, ack } of rows) out.push({ id: a.id, title: a.title, version: a.version, issuedAt: a.issuedAt, dueDate: a.dueDate, acknowledgedAt: ack?.acknowledgedAt ?? null,
+    text: (await getBytes(ctx.firm.id, a.blobPath)).toString("utf8") });
+  return out;
+}

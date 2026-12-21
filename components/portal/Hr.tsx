@@ -2,7 +2,7 @@
 // Full employee profile (D1–D3) and the later-release screens (E–N), each labelled with its planned release in the demo.
 import { Fragment, useEffect, useState } from "react";
 import { Download, Eye, EyeOff, Printer, X } from "lucide-react";
-import { ACTION_LABEL, Badge, Rel, STATE_LABEL, download, get, longDate, range, shortDate, type HrData, type Post } from "./shared";
+import { ACTION_LABEL, Badge, Rel, STATE_LABEL, download, get, longDate, range, usePaged, shortDate, type HrData, type Post } from "./shared";
 
 const st = (s: string) => STATE_LABEL[s] ?? s.replace(/_/g, " ");
 const money = (n: unknown) => (n == null ? "—" : `R ${Number(n).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -68,7 +68,8 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
         <small>{p.reportsTo ? `Reports to ${p.reportsTo}` : "Top of organogram"}{p.directReports.length ? ` · ${p.directReports.length} direct report${p.directReports.length > 1 ? "s" : ""}` : ""}</small>
       </div>
       <div className="right">
-        <Badge s={p.employmentStatus === "on_notice" ? "On notice" : p.onboardingStatus === "complete" ? "Complete" : "In review"} />
+        {p.deactivated ? <Badge s="Deactivated" /> : <Badge s={p.employmentStatus === "on_notice" ? "On notice" : p.onboardingStatus === "complete" ? "Complete" : "In review"} />}
+        {p.deactivated && isAdmin && <button disabled={busy} onClick={() => { if (window.confirm(`Reactivate ${p.name}? They will be able to sign in again.`)) act({ action: "reactivate", id }); }}>Reactivate account</button>}
         <small>{p.employmentType.replace("_", " ")}{p.isAdmittedAttorney ? " · admitted attorney" : ""}{p.isFeeEarner ? " · fee-earner" : ""}</small>
       </div>
     </div>
@@ -205,6 +206,29 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
             </div>
           )}
           <p className="muted-inline">Contracts, amendments, NDAs and restraints are filed here (G1) <Rel r="R2" />. HR verifies each upload.</p>
+          <h3>Issued for acknowledgement <Rel r="R2" /></h3>
+          {p.agreements.length === 0 && <p className="muted">Nothing issued.</p>}
+          {p.agreements.map((a: any) => (
+            <details key={a.id} className="policy"><summary><b>{a.title}</b> · version {a.version} · issued {shortDate(a.issuedAt)}{a.dueDate ? ` · due ${shortDate(a.dueDate)}` : ""}{" "}
+              <Badge s={a.acknowledgedAt ? "Acknowledged" : a.dueDate && a.dueDate < data.today ? "Overdue" : "Not acknowledged"} /></summary>
+              <div className="particulars"><Rich text={a.text} /></div>
+              {a.acknowledgedAt ? <p className="muted-inline">Acknowledged {when(a.acknowledgedAt)}.</p>
+                : self ? <div className="formfooter"><span>Acknowledging records that you received and read this version. It is not a signature.</span><button className="primary" disabled={busy} onClick={() => act({ action: "acknowledge", id: a.id })}>I have read and received this</button></div> : null}
+            </details>
+          ))}
+          {isAdmin && !self && (
+            <details><summary>Issue a contract, amendment or undertaking</summary>
+              <form onSubmit={async e => { const f = form(e); const el = e.currentTarget; if (await act({ action: "agreement", personId: id, ...f })) el.reset(); }}>
+                <div className="formgrid">
+                  <label>Type<select name="category">{Object.entries(data.agreementKinds).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+                  <label>Title<input name="title" required placeholder="e.g. Salary review 2027" /></label>
+                  <label>Acknowledge by<input name="dueDate" type="date" /></label>
+                </div>
+                <label>Text<textarea name="body" rows={6} required /></label>
+                <div className="formfooter"><span>Issuing the same type and title again replaces the earlier version.</span><button className="primary" disabled={busy}>Issue</button></div>
+              </form>
+            </details>
+          )}
         </>)}
       </div>
     )}
@@ -290,7 +314,7 @@ function ProfileCredentials({ p, data, act, busy, self }: { p: any; data: HrData
 const KIND_FIELDS: Record<string, string[]> = {
   work_arrangement: ["mode", "dateFrom", "dateTo", "where"], overtime: ["dateFrom", "hours", "matterRef", "reason"], training: ["course", "provider", "dateFrom", "amount", "reason"],
   expense: ["dateFrom", "amount", "matterRef", "category", "receipt"], employment_letter: ["purpose"], certificate_of_service: ["reason"], uif_forms: ["reason"],
-  hr_query: ["subject", "message"], coi_declaration: ["party", "nature", "matterRef"],
+  hr_query: ["subject", "message"], coi_declaration: ["party", "nature", "matterRef"], record_update: ["subject", "message"],
 };
 
 export function Requests({ data, post, busy }: { data: HrData; post: Post; busy: boolean }) {
@@ -301,6 +325,8 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
   const forMe = data.requests.filter(r => r.owner !== data.me.id);
   const f = KIND_FIELDS[kind];
   const list = tab === "Mine" ? mine : forMe;
+  const paged = usePaged(list, (r: any) => `${r.kindLabel} ${r.title} ${r.name} ${r.matterRef}`);
+  const toApprove = data.payrollInputs.filter(pi => pi.actions.length > 0 && data.me.role !== "admin");
   const run = (id: string) => (op: string, comment?: string) => post({ action: "request-decision", id, op, comment });
   return (<>
     <div className="columns">
@@ -325,21 +351,21 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
             {f.includes("where") && <label>Where / which court<input name="where" placeholder="e.g. Pretoria High Court" /></label>}
             {f.includes("course") && <label>Course<input name="course" required /></label>}
             {f.includes("provider") && <label>Provider<input name="provider" /></label>}
-            {f.includes("subject") && <label>Subject<input name="subject" required /></label>}
+            {f.includes("subject") && <label>{kind === "record_update" ? "What is wrong" : "Subject"}<input name="subject" required placeholder={kind === "record_update" ? "e.g. My start date" : undefined} /></label>}
             {f.includes("party") && <label>Related party / client<input name="party" required /></label>}
             {f.includes("nature") && <label>Nature of the interest<input name="nature" required /></label>}
             {f.includes("category") && <label>Category<select name="category"><option>Travel (km)</option><option>Court fees</option><option>Parking</option><option>Meals</option><option>Other</option></select></label>}
             {f.includes("dateFrom") && <label>{kind === "expense" ? "Date incurred" : kind === "overtime" ? "Date worked" : "From"}<input name="dateFrom" type="date" required={kind !== "training"} /></label>}
             {f.includes("dateTo") && <label>To<input name="dateTo" type="date" /></label>}
             {f.includes("hours") && <label>Hours<input name="hours" type="number" min="0.5" step="0.5" required /></label>}
-            {f.includes("amount") && <label>Amount (R)<input name="amount" type="number" min="0" step="0.01" required={kind === "expense"} /></label>}
+            {f.includes("amount") && <label>Amount (R)<input name="amount" inputMode="decimal" pattern="\d{1,10}([.,]\d{1,2})?" title="Rands and cents, for example 412.80" required={kind === "expense"} /></label>}
             {f.includes("matterRef") && <label>Matter reference<input name="matterRef" /></label>}
             {f.includes("receipt") && <label>Receipt<input name="receipt" type="file" accept=".pdf,.jpg,.jpeg,.png" /></label>}
           </div>
           {f.includes("purpose") && <label>Purpose (shown on the letter)<input name="purpose" placeholder="e.g. Home-loan application" /></label>}
           {f.includes("reason") && <label>Notes<textarea name="reason" rows={2} /></label>}
-          {f.includes("message") && <label>Your question<textarea name="message" rows={3} required /></label>}
-          <div className="formfooter"><span>{["employment_letter", "certificate_of_service", "uif_forms", "hr_query"].includes(kind) ? "Goes to HR." : kind === "training" ? "Your manager approves, then HR." : "Goes to the person you report to."}</span><button className="primary" disabled={busy}>Submit</button></div>
+          {f.includes("message") && <label>{kind === "record_update" ? "What it should say" : "Your question"}<textarea name="message" rows={3} required /></label>}
+          <div className="formfooter"><span>{["employment_letter", "certificate_of_service", "uif_forms", "hr_query", "record_update"].includes(kind) ? "Goes to HR." : kind === "training" ? "Your manager approves, then HR." : "Goes to the person you report to."}</span><button className="primary" disabled={busy}>Submit</button></div>
         </form>
       </section>
       <section className="card">
@@ -349,9 +375,16 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
       </section>
     </div>
     <div className="tabs">{["Mine", ...(forMe.length || data.me.role === "admin" ? ["To action"] : [])].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t} ({t === "Mine" ? mine.length : forMe.length})</button>)}</div>
+    {tab === "To action" && toApprove.length > 0 && (
+      <div className="card">
+        <h3>Payroll inputs to approve <Rel r="R3" /></h3>
+        {toApprove.map(pi => <PayrollInputRow key={pi.id} pi={pi} post={post} busy={busy} />)}
+      </div>
+    )}
     <div className="card">
-      {list.length === 0 && <p>Nothing here.</p>}
-      {list.map(r => (
+      <div className="inline">{paged.search}<small>{paged.total} request{paged.total === 1 ? "" : "s"}</small></div>
+      {paged.total === 0 && <p>Nothing here.</p>}
+      {paged.shown.map(r => (
         <div className="listrow wrap" key={r.id}>
           <div className="grow">
             <b>{r.kindLabel}</b> · {r.title}{tab !== "Mine" && <> · <b>{r.name}</b></>}
@@ -362,9 +395,12 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
           {r.receiptId && <a href={`/api/hr?file=${r.receiptId}`}>Receipt</a>}
           {r.letterId && <button onClick={() => setLetter(r.letterId)}>Letter</button>}
           <Badge s={st(r.state)} />
-          <Actions actions={r.actions} busy={busy} run={run(r.id)} comment={["decline"]} />
+          {r.kind === "training" && r.owner === data.me.id && r.actions.includes("complete")
+            ? <TrainingComplete id={r.id} post={post} busy={busy} today={data.today} />
+            : <Actions actions={r.actions} busy={busy} run={run(r.id)} comment={["decline"]} />}
         </div>
       ))}
+      {paged.more}
     </div>
     {letter && <LetterModal id={letter} close={() => setLetter(null)} />}
   </>);
@@ -505,7 +541,13 @@ export function Credentials({ data, post, busy }: { data: HrData; post: Post; bu
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (err) return <div className="error">{err}</div>;
   if (!reg) return <div className="card"><p>Loading…</p></div>;
-  const rows = reg.rows.filter((r: any) => filter === "All" || (filter === "Attention" ? ["Lapsed", "Expiring"].includes(r.status) : r.kind === filter));
+  return <CredentialsBody reg={reg} filter={filter} setFilter={setFilter} data={data} post={post} busy={busy} load={load} />;
+}
+
+function CredentialsBody({ reg, filter, setFilter, data, post, busy, load }: { reg: any; filter: string; setFilter: (f: string) => void; data: HrData; post: Post; busy: boolean; load: () => void }) {
+  const filtered = reg.rows.filter((r: any) => filter === "All" || (filter === "Attention" ? ["Lapsed", "Expiring"].includes(r.status) : r.kind === filter));
+  const paged = usePaged(filtered, (c: any) => `${c.person} ${c.kindLabel} ${c.title} ${c.reference}`);
+  const rows = paged.shown;
   return (<>
     <div className="tiles">
       <div className="tile alert"><small>Lapsed</small><b>{reg.summary.lapsed}</b></div>
@@ -516,11 +558,13 @@ export function Credentials({ data, post, busy }: { data: HrData; post: Post; bu
       <div className="sectiontitle"><h2>Credentials register <Rel r="R2" /></h2>
         <select aria-label="Filter" value={filter} onChange={e => setFilter(e.target.value)}><option value="Attention">Needs attention</option><option value="All">All</option>
           {Object.entries(data.credentialKinds).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
+      <div className="inline">{paged.search}<small>{paged.total} record{paged.total === 1 ? "" : "s"}</small></div>
       <p className="muted">Reminders go to the person and HR at 90, 60, 30 and 7 days before expiry.</p>
       <table className="grid"><thead><tr><th>Person</th><th>Credential</th><th>Reference</th><th>Expires</th><th>Status</th><th /></tr></thead>
         <tbody>{rows.map((c: any) => <tr key={c.id}><td>{c.person}</td><td>{c.kindLabel}<br /><small>{c.title}</small></td><td>{c.reference || "—"}</td>
           <td>{shortDate(c.expiresOn)}{c.daysLeft != null && c.daysLeft >= 0 && c.daysLeft <= 90 ? <small> · {c.daysLeft} d</small> : null}</td><td><Badge s={c.status} /></td>
           <td>{!c.verified && <button disabled={busy} onClick={async () => { if (await post({ action: "credential-verify", id: c.id })) load(); }}>Verify</button>}</td></tr>)}</tbody></table>
+      {paged.more}
     </div>
     <div className="columns">
       <section className="card"><h3>CPD hours this year (admitted attorneys)</h3>
@@ -553,11 +597,13 @@ export function Credentials({ data, post, busy }: { data: HrData; post: Post; bu
 // =====================================================================================================================
 
 export function Assets({ data, post, busy }: { data: HrData; post: Post; busy: boolean }) {
+  const paged = usePaged(data.assets.assets, (a: any) => `${a.tag} ${a.description} ${a.serial} ${a.holder}`);
   return (<>
     <div className="card">
       <h2>Equipment register <Rel r="R3" /></h2>
+      <div className="inline">{paged.search}<small>{paged.total} item{paged.total === 1 ? "" : "s"}</small></div>
       <table className="grid"><thead><tr><th>Tag</th><th>Item</th><th>Serial</th><th>With</th><th /></tr></thead>
-        <tbody>{data.assets.assets.map(a => <tr key={a.id}><td>{a.tag}</td><td>{a.description}<br /><small>{a.type}</small></td><td>{a.serial || "—"}</td>
+        <tbody>{paged.shown.map((a: any) => <tr key={a.id}><td>{a.tag}</td><td>{a.description}<br /><small>{a.type}</small></td><td>{a.serial || "—"}</td>
           <td>{a.holder ? <>{a.holder} {a.receipt ? <Badge s="Accepted" /> : <Badge s="Pending" />}</> : <small>In store</small>}</td>
           <td>{a.assignmentId ? <button disabled={busy} onClick={() => { const c = window.prompt("Condition on return:", "Good"); if (c != null) post({ action: "asset", op: "return", assignmentId: a.assignmentId, condition: c }); }}>Record return</button>
             : <form className="inline" onSubmit={e => { const f = form(e); post({ action: "asset", op: "assign", assetId: a.id, personId: f.personId, description: a.description }); }}>
@@ -654,7 +700,7 @@ export function Cases({ data, post, busy }: { data: HrData; post: Post; busy: bo
         <form onSubmit={e => { e.preventDefault(); const fd = new FormData(e.currentTarget); cmd({ action: "case", op: "open", personId: fd.get("personId"), kind: fd.get("kind"), summary: fd.get("summary"), officerIds: fd.getAll("officerIds") }); }}>
           <div className="formgrid">
             <label>Employee<select name="personId">{data.people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-            <label>Type<select name="kind">{["disciplinary", "grievance", "incapacity", "performance"].map(k => <option key={k}>{k}</option>)}</select></label>
+            <label>Type<select name="kind">{[["disciplinary", "Disciplinary"], ["grievance", "Grievance"], ["incapacity", "Incapacity"], ["performance", "Performance"], ["support", "HR support"]].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
           </div>
           <label>Summary<textarea name="summary" rows={2} required /></label>
           <fieldset><legend>Also give access to</legend>{admins.filter(a => a.id !== data.me.id).map(a => <label className="check" key={a.id}><input type="checkbox" name="officerIds" value={a.id} /> {a.name}</label>)}</fieldset>
@@ -666,6 +712,7 @@ export function Cases({ data, post, busy }: { data: HrData; post: Post; busy: bo
       <div className="card">
         <div className="sectiontitle"><h2>{c.caseNo} — {c.person}</h2><span>{c.kind}</span></div>
         <p>{c.summary}</p>
+        <p className="muted-inline">Officers: {c.officers.join(", ")}{c.nextReviewDate ? ` · next review ${longDate(c.nextReviewDate)}` : ""}</p>
         <ol className="timeline">{c.notes.map((n: any, i: number) => <li key={i}><small>{when(n.at)}</small><b>{n.by}</b><span>{n.text}</span></li>)}</ol>
         {c.status === "open" && (<>
           <form className="inline" onSubmit={e => { const f = form(e); cmd({ action: "case", op: "note", id: c.id, text: f.text }); e.currentTarget.reset(); }}>
@@ -676,6 +723,15 @@ export function Cases({ data, post, busy }: { data: HrData; post: Post; busy: bo
             <input name="when" placeholder="Date and time" /><input name="where" placeholder="Venue" /><input name="allegations" placeholder="Allegations / finding" />
             <button disabled={busy}>Generate letter</button>
           </form>
+          <form className="inline" onSubmit={e => { const f = form(e); cmd({ action: "case", op: "review", id: c.id, nextReviewDate: f.nextReviewDate }); }}>
+            <label>Next review<input name="nextReviewDate" type="date" defaultValue={c.nextReviewDate ?? ""} /></label><button disabled={busy}>Save date</button>
+          </form>
+          <details><summary>Change who can see this case</summary>
+            <form key={c.officerIds.join()} onSubmit={e => { e.preventDefault(); cmd({ action: "case", op: "reassign", id: c.id, officerIds: new FormData(e.currentTarget).getAll("officerIds") }); }}>
+              {admins.filter(a => a.id !== c.personId).map(a => <label className="check" key={a.id}><input type="checkbox" name="officerIds" value={a.id} defaultChecked={c.officerIds.includes(a.id)} /> {a.name}</label>)}
+              <div className="formfooter"><span>Anyone you untick loses access immediately, including you.</span><button disabled={busy}>Save officers</button></div>
+            </form>
+          </details>
           <button disabled={busy} onClick={() => cmd({ action: "case", op: "close", id: c.id })}>Close case</button>
         </>)}
       </div>
@@ -719,13 +775,14 @@ export function HomeExtras({ data, go }: { data: HrData; go: (page: string) => v
   );
 }
 
-export function Roster({ data }: { data: HrData }) {
+export function Roster({ data, post, busy }: { data: HrData; post?: Post; busy?: boolean }) {
   const [week, setWeek] = useState<string | undefined>();
   const [r, setR] = useState<any>(null);
   useEffect(() => { get(`view=roster${week ? `&week=${week}` : ""}`).then(setR); }, [week]);
   const shift = (n: number) => { const d = new Date(`${r.days[0].date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + 7 * n); setWeek(d.toISOString().slice(0, 10)); };
   if (!r) return <div className="card"><p>Loading…</p></div>;
-  const cls = (c: string) => c === "Office" ? "in" : c === "Away" ? "away" : c.startsWith("Court") ? "court" : c === "Remote" ? "remote" : "off";
+  const cls = (c: string) => c.startsWith("Office") ? "in" : c === "Away" || c.startsWith("Absent") ? "away" : c.startsWith("Court") ? "court" : c.startsWith("Remote") ? "remote" : "off";
+  const reload = () => get(`view=roster${week ? `&week=${week}` : ""}`).then(setR);
   return (
     <div className="card">
       <div className="sectiontitle"><h2>Who’s in this week <Rel r="R2" /></h2>
@@ -733,7 +790,17 @@ export function Roster({ data }: { data: HrData }) {
       <p className="muted">For reception: office, remote, court or away. Reasons for leave are never shown.</p>
       <div style={{ overflowX: "auto" }}><table className="grid roster"><thead><tr><th>Person</th>{r.days.map((d: any) => <th key={d.date}>{d.label.split(" ").slice(0, 3).join(" ")}{d.holiday && <><br /><small>{d.holiday}</small></>}</th>)}</tr></thead>
         <tbody>{r.people.map((p: any) => <tr key={p.id}><td><b>{p.name}</b><br /><small>{p.title}</small></td>{p.cells.map((c: string, i: number) => <td key={i} className={"cell " + cls(c)}>{c}</td>)}</tr>)}</tbody></table></div>
-      {data.me.role !== "viewer" && <p className="muted-inline">Court and remote days come from approved requests.</p>}
+      {data.me.role !== "viewer" && <p className="muted-inline">Court and remote days come from approved requests. A tick (✓) marks a status recorded on the day.</p>}
+      {r.canRecord && post && (
+        <form className="inline" onSubmit={async e => { const f = form(e); if (await post({ action: "attendance", ...f }, { reload: false })) reload(); }}>
+          <b>Record attendance <Rel r="R3" /></b>
+          <select name="personId" aria-label="Person">{r.people.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <input name="date" type="date" aria-label="Date" defaultValue={r.today} max={r.today} required />
+          <select name="status" aria-label="Status"><option value="office">In the office</option><option value="remote">Remote</option><option value="court">At court</option><option value="absent">Absent</option></select>
+          <input name="note" placeholder="Note (optional)" />
+          <button disabled={busy}>Record</button>
+        </form>
+      )}
     </div>
   );
 }
@@ -757,3 +824,68 @@ export function PayrollChanges({ post, busy, today }: { post: Post; busy: boolea
   );
 }
 
+
+// =====================================================================================================================
+// Build-pack additions (scope register section 10)
+// =====================================================================================================================
+
+/** U3: the person closes an approved training request by uploading the certificate. */
+function TrainingComplete({ id, post, busy, today }: { id: string; post: Post; busy: boolean; today: string }) {
+  return (
+    <form className="inline" onSubmit={async e => {
+      e.preventDefault();
+      const fd = new FormData(e.currentTarget);
+      const file = fd.get("certificate");
+      if (!(file instanceof File) || !file.size) return;
+      const up = new FormData(); up.set("file", file); up.set("category", "CERT");
+      const doc = await post(up, { reload: false });
+      if (!doc || doc.error) return;
+      await post({ action: "training-complete", id, documentId: doc.id, completedOn: fd.get("completedOn"), hours: fd.get("hours") || undefined });
+    }}>
+      <label>Certificate<input name="certificate" type="file" accept=".pdf,.jpg,.jpeg,.png" required /></label>
+      <label>Completed<input name="completedOn" type="date" defaultValue={today} max={today} required /></label>
+      <label>Hours<input name="hours" type="number" min="0" step="0.5" style={{ width: 80 }} /></label>
+      <button className="primary" disabled={busy}>Mark completed</button>
+    </form>
+  );
+}
+
+function PayrollInputRow({ pi, post, busy }: { pi: any; post: Post; busy: boolean }) {
+  return (
+    <div className="listrow wrap">
+      <div className="grow"><b>{pi.kindLabel}</b> · {pi.name} · {pi.amount}{pi.recurring ? " per month" : " once-off"}
+        <p>From {shortDate(pi.effectiveDate)}{pi.reference ? ` · ${pi.reference}` : ""}{pi.notes ? ` · ${pi.notes}` : ""}</p>
+        <small>Entered by {pi.enteredBy}{pi.state === "pending_approval" ? ` · with ${pi.approver}` : ""}</small></div>
+      <Badge s={st(pi.state)} />
+      <Actions actions={pi.actions} busy={busy} comment={["decline"]} run={(op, comment) => post({ action: "payroll-input-decision", id: pi.id, op, comment })} />
+    </div>
+  );
+}
+
+/** U4: HR enters allowances, deductions and salary changes; a second person approves before they reach the payroll change report. */
+export function PayrollInputs({ data, post, busy }: { data: HrData; post: Post; busy: boolean }) {
+  const paged = usePaged(data.payrollInputs, (pi: any) => `${pi.name} ${pi.kindLabel} ${pi.reference}`, 10);
+  return (
+    <div className="card spaced">
+      <h2>Payroll inputs <Rel r="R3" /></h2>
+      <p className="muted">Allowances, deductions and salary changes for payroll. Each one is approved by the person you report to before it appears in the payroll changes report. Nothing here pays anyone.</p>
+      <form onSubmit={async e => { e.preventDefault(); const el = e.currentTarget; const fd = new FormData(el);
+        const body = Object.fromEntries([...fd.entries()].filter(([k, v]) => k !== "recurring" && v !== ""));
+        if (await post({ action: "payroll-input", ...body, recurring: fd.get("recurring") === "on" })) el.reset(); }}>
+        <div className="formgrid">
+          <label>Person<select name="personId">{data.people.filter(p => !p.deactivated).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+          <label>Type<select name="kind">{Object.entries(data.payrollInputKinds).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+          <label>Effective date<input name="effectiveDate" type="date" defaultValue={data.today} required /></label>
+          <label>Amount (R)<input name="amount" inputMode="decimal" pattern="\d{1,10}([.,]\d{1,2})?" title="Rands and cents, for example 1500.00" required /></label>
+          <label>Payroll period / reference<input name="reference" /></label>
+          <label>Notes<input name="notes" /></label>
+        </div>
+        <label className="check"><input type="checkbox" name="recurring" /> Recurring every month from this date</label>
+        <div className="formfooter"><span>You cannot approve an input you entered.</span><button className="primary" disabled={busy}>Send for approval</button></div>
+      </form>
+      {data.payrollInputs.length > 0 && <div className="inline">{paged.search}</div>}
+      {paged.shown.map((pi: any) => <PayrollInputRow key={pi.id} pi={pi} post={post} busy={busy} />)}
+      {paged.more}
+    </div>
+  );
+}

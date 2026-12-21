@@ -20,12 +20,23 @@ const azure = () => (blob ??= new BlobServiceClient(process.env.AZURE_STORAGE_AC
 const useAzure = () => process.env.STORAGE_DRIVER === "azure";
 const localRoot = () => path.resolve(process.env.UPLOAD_DIR || "./uploads");
 
+/** U8: the declared type must match the file's own leading bytes, so a renamed file cannot pass as a document. */
+const SIGNATURES: Record<string, number[][]> = {
+  "application/pdf": [[0x25, 0x50, 0x44, 0x46, 0x2d]],                       // %PDF-
+  "image/jpeg": [[0xff, 0xd8, 0xff]],
+  "image/png": [[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+};
+export function matchesSignature(bytes: Buffer, mime: string): boolean {
+  return (SIGNATURES[mime] ?? []).some(sig => bytes.length >= sig.length && sig.every((b, i) => bytes[i] === b));
+}
+
 export interface Stored { blobPath: string; sha256: string; size: number; mime: string }
 
 export async function putDocument(firmId: string, personId: string, file: File): Promise<Stored> {
   if (!ALLOWED_MIME.has(file.type)) throw new UserError("Only PDF, JPG or PNG files are accepted.");
   if (file.size > MAX_BYTES) throw new UserError("Files must be 10 MB or smaller.");
   const bytes = Buffer.from(await file.arrayBuffer());
+  if (!matchesSignature(bytes, file.type)) throw new UserError("That file is not a real PDF, JPG or PNG. Save or export it again and upload the new copy.");
   const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
   const blobPath = `${personId}/${crypto.randomUUID()}.${EXT[file.type]}`;
   await putBytes(firmId, blobPath, bytes, file.type);

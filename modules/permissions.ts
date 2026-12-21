@@ -15,12 +15,12 @@ export type Action =
   | "delegation.manage_own" | "delegation.manage_any" | "dashboard.admin" | "my_information.download"
   // Later releases (scope register D2, E–N)
   | "credentials.manage" | "policies.manage" | "assets.manage" | "announcements.manage" | "offboarding.manage" | "cases.open"
-  | "reviews.manage_team" | "roster.view" | "payroll.changes" | "requests.submit";
+  | "reviews.manage_team" | "roster.view" | "payroll.changes" | "requests.submit" | "attendance.record";
 
 const ADMIN_ONLY: Action[] = [
   "leave.request_on_behalf", "people.manage", "people.offboard", "documents.review", "onboarding.complete", "settings.manage",
   "reports.firm", "payroll.export", "imports.run", "audit.view", "delegation.manage_any", "dashboard.admin", "profile.view_sensitive",
-  "credentials.manage", "policies.manage", "assets.manage", "announcements.manage", "offboarding.manage", "cases.open", "payroll.changes",
+  "credentials.manage", "policies.manage", "assets.manage", "announcements.manage", "offboarding.manage", "cases.open", "payroll.changes", "attendance.record",
 ];
 
 export function can(who: Who, action: Action, about: About = {}): boolean {

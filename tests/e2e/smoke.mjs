@@ -225,6 +225,50 @@ try {
   await hr.waitForSelector(".card:has-text('Payroll changes') table");
   check("payroll changes include reimbursements", (await hr.textContent(".card:has-text('Payroll changes') table")).includes("Reimbursement"));
 
+  // ---------------------------------------------------------------- Build-pack additions (scope register section 10)
+  // U4 — payroll inputs: the approved allowance is in the report; the pending deduction is approved by the person HR reports to.
+  check("approved payroll input is in the payroll change report", (await hr.textContent(".card:has-text('Payroll changes') table")).includes("Allowance"));
+  check("HR sees payroll inputs but cannot approve the one they entered", await hr.isVisible(".card:has-text('Payroll inputs') .listrow:has-text('Parking bay')")
+    && (await hr.locator(".card:has-text('Payroll inputs') .listrow:has-text('Parking bay') button:has-text('Approve')").count()) === 0);
+  const md = await as("matodzi.ratshimbilani@demo.test");
+  await nav(md, "Requests");
+  await md.click('.tabs button:has-text("To action")');
+  await md.locator(".listrow:has-text('Parking bay') button:has-text('Approve')").click();
+  await md.waitForSelector(".listrow:has-text('Parking bay')", { state: "detached" });
+  check("the second person approves a payroll input", true);
+
+  // U11 — search narrows a long list.
+  await nav(robyn, "Requests");
+  await robyn.click('.tabs button:has-text("To action")');
+  await robyn.fill('input[aria-label="Search"]', "Advanced litigation");
+  check("search narrows the request list", (await robyn.locator(".card .listrow.wrap").count()) === 1);
+
+  // U3 — an approved training request offers the close-out form to its owner.
+  await muano.reload(); await muano.waitForSelector("nav button");
+  await nav(muano, "Requests");
+  check("owner can close an approved training request with a certificate", await muano.isVisible(".listrow:has-text('Advanced litigation') button:has-text('Mark completed')"));
+
+  // U2 — an agreement issued to one person is acknowledged from their profile.
+  const pieter = await as("pieter.paralegal@demo.test");
+  await nav(pieter, "My profile");
+  check("the person is told there is a document to acknowledge", await pieter.isVisible("text=to read and acknowledge"));
+  await pieter.click('.tabs button:has-text("Documents")');
+  await pieter.locator("details:has-text('Client confidentiality 2027') summary").click();
+  await pieter.locator("details:has-text('Client confidentiality 2027') button:has-text('I have read and received this')").click();
+  await pieter.waitForSelector("details:has-text('Client confidentiality 2027') .badge:has-text('Acknowledged')");
+  check("an issued agreement is acknowledged by the person", true);
+
+  // U1 — recorded attendance shows on the roster; HR can record a day.
+  await nav(hr, "Roster");
+  await hr.waitForSelector("table.roster");
+  check("recorded attendance shows on the roster", await hr.isVisible("tr:has-text('Tumelo') td.cell:has-text('✓')"));
+  check("HR can record attendance; reception cannot", await hr.isVisible('button:has-text("Record")'));
+
+  // U5 — the case shows its review date and the officer controls.
+  await nav(hr, "HR cases");
+  await hr.locator(".listrow:has-text('grievance') button:has-text('Open')").click();
+  check("case shows its next review date", await hr.isVisible("text=next review"));
+
   // U8 — calendar viewer sees availability only.
   const vw = await as("naledi.reception@demo.test");
   await vw.waitForSelector("text=Approved team leave");
@@ -235,6 +279,7 @@ try {
   await nav(vw, "Roster");
   await vw.waitForSelector("table.roster");
   check("reception roster shows court attendance", await vw.isVisible("td.cell:has-text('Court')"));
+  check("reception cannot record attendance", (await vw.locator('button:has-text("Record")').count()) === 0);
 } catch (e) {
   check("run completed without error", false, e.message.split("\n").slice(0, 4).join(" | "));
 } finally {

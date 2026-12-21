@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { Download, FolderCheck, Upload, X } from "lucide-react";
 import { Delegation } from "./Leave";
-import { EmployeeProfile, PayrollChanges } from "./Hr";
+import { EmployeeProfile, PayrollChanges, PayrollInputs } from "./Hr";
 import { Badge, KIND_LABEL, days, download, longDate, nameOf, range, shortDate, type HrData, type Person, type Post } from "./shared";
 
 const get = async (q: string) => { const r = await fetch(`/api/hr?${q}`); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
@@ -123,7 +123,8 @@ export function People({ data, post, busy, openAdd }: { data: HrData; post: Post
   const [open, setOpen] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [dept, setDept] = useState("");
-  const list = data.people.filter(p => p.name.toLowerCase().includes(q.toLowerCase()) && (!dept || p.departmentId === dept));
+  const list = data.people.filter(p => `${p.name} ${p.title ?? ""} ${p.employeeNo ?? ""} ${p.email}`.toLowerCase().includes(q.toLowerCase()) && (!dept || p.departmentId === dept));
+  const [shown, setShown] = useState(25);
   return (<>
     <div className="tabs">{["Directory", "Organogram", "Import"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}<button className="primary" onClick={openAdd}>Add staff member</button></div>
     {open && (<>
@@ -132,17 +133,18 @@ export function People({ data, post, busy, openAdd }: { data: HrData; post: Post
     </>)}
     {!open && tab === "Directory" && (
       <div className="card">
-        <div className="inline"><input className="search" placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} />
+        <div className="inline"><input className="search" type="search" aria-label="Search people" placeholder="Search name, title or number…" value={q} onChange={e => { setQ(e.target.value); setShown(25); }} />
           <select aria-label="Department" value={dept} onChange={e => setDept(e.target.value)}><option value="">All departments</option>{data.departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
-        {list.map(p => (
+        {list.slice(0, shown).map(p => (
           <div className="listrow" key={p.id}>
             <div className="avatar">{p.name[0]}</div>
             <div className="grow"><b>{p.name}</b> {p.employeeNo && <small>{p.employeeNo}</small>}<p>{p.title || "Awaiting details"}{p.department ? ` · ${p.department}` : ""} · {p.role}{p.isFeeEarner ? " · fee-earner" : ""}</p>
               <small>{p.reportsToId ? `Reports to ${nameOf(data.people, p.reportsToId)}` : "Top of organogram"}</small></div>
-            {p.employmentStatus === "on_notice" && <Badge s="On notice" />}<Badge s={p.status} />
+            {p.deactivated ? <Badge s="Deactivated" /> : p.employmentStatus === "on_notice" ? <Badge s="On notice" /> : null}<Badge s={p.status} />
             <button onClick={() => setOpen(p.id)}>Open file</button>
           </div>
         ))}
+        {list.length > shown && <div className="inline"><button onClick={() => setShown(shown + 25)}>Show more</button><small>Showing {shown} of {list.length}</small></div>}
       </div>
     )}
     {!open && tab === "Organogram" && <div className="card"><p className="muted">Leave goes to the person each member reports to. Click a name to open their file.</p><Organogram people={data.people} open={setOpen} /></div>}
@@ -218,6 +220,7 @@ export function Reports({ data, post, busy }: { data: HrData; post: Post; busy: 
       </div>
     )}
     {data.can.payroll && <PayrollChanges post={post} busy={busy} today={data.today} />}
+    {data.can.payroll && <PayrollInputs data={data} post={post} busy={busy} />}
   </>);
 }
 
@@ -319,7 +322,8 @@ export function Audit({ data }: { data: HrData }) {
   const [f, setF] = useState({ personId: "", action: "", from: "", to: "" });
   const [rows, setRows] = useState<any[]>([]);
   const [err, setErr] = useState("");
-  useEffect(() => { get(`view=audit&${new URLSearchParams(f)}`).then(setRows).catch(e => setErr(e.message)); }, [f]);
+  const [shown, setShown] = useState(50);
+  useEffect(() => { setShown(50); get(`view=audit&${new URLSearchParams(f)}`).then(setRows).catch(e => setErr(e.message)); }, [f]);
   return (
     <div className="card">
       <h2>Audit trail</h2>
@@ -333,7 +337,8 @@ export function Audit({ data }: { data: HrData }) {
       </div>
       {err && <div className="error">{err}</div>}
       <div className="tablewrap"><table className="grid"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Subject</th><th>Detail</th></tr></thead>
-        <tbody>{rows.map((r, i) => <tr key={i}><td>{new Date(r.at).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })}</td><td>{r.actor}</td><td>{r.action}</td><td>{r.subjectType}</td><td><small>{r.diff ? JSON.stringify(r.diff).slice(0, 120) : ""}</small></td></tr>)}</tbody></table></div>
+        <tbody>{rows.slice(0, shown).map((r, i) => <tr key={i}><td>{new Date(r.at).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })}</td><td>{r.actor}</td><td>{r.action}</td><td>{r.subjectType}</td><td><small>{r.diff ? JSON.stringify(r.diff).slice(0, 120) : ""}</small></td></tr>)}</tbody></table></div>
+      {rows.length > shown && <div className="inline"><button onClick={() => setShown(shown + 50)}>Show more</button><small>Showing {shown} of {rows.length}{rows.length >= 300 ? " (latest 300; narrow the dates for older entries)" : ""}</small></div>}
     </div>
   );
 }

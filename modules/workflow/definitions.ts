@@ -37,12 +37,23 @@ export const DEFINITIONS: Record<string, Definition> = {
   },
   /** I2 — training needs the manager and then HR (cost). */
   hr_approval_two_step: {
-    key: "hr_approval_two_step", version: 1, initial: "pending_manager", terminal: ["approved", "declined", "cancelled"],
+    key: "hr_approval_two_step", version: 2, initial: "pending_manager", terminal: ["completed", "declined", "cancelled"],
     transitions: [
       { from: ["pending_manager"], action: "approve_manager", to: "pending_hr", who: ["assignee"] },
       { from: ["pending_manager", "pending_hr"], action: "approve", to: "approved", who: ["admin"] },
       { from: ["pending_manager", "pending_hr"], action: "decline", to: "declined", who: ["assignee", "admin"], requiresComment: true },
       { from: ["pending_manager", "pending_hr"], action: "cancel", to: "cancelled", who: ["owner"] },
+      // U3 (v2): the person closes an approved request with proof of completion.
+      { from: ["approved"], action: "complete", to: "completed", who: ["owner"] },
+    ],
+  },
+  /** U4 — payroll inputs: entered by HR, approved only by the assigned second person (never the person who entered it). */
+  payroll_input: {
+    key: "payroll_input", version: 1, initial: "pending_approval", terminal: ["approved", "declined", "cancelled"],
+    transitions: [
+      { from: ["pending_approval"], action: "approve", to: "approved", who: ["assignee"] },
+      { from: ["pending_approval"], action: "decline", to: "declined", who: ["assignee"], requiresComment: true },
+      { from: ["pending_approval"], action: "cancel", to: "cancelled", who: ["owner"] },
     ],
   },
   /** M1 — staff requests to HR (letters, certificates, UIF forms, queries). */

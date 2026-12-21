@@ -111,6 +111,7 @@ export const ackDocuments = pgTable("ack_documents", {
   sha256: text("sha256").notNull(),
   generatedFromTemplateId: uuid("generated_from_template_id").references(() => docTemplates.id),
   issuedAt: timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
+  dueDate: date("due_date", { mode: "string" }), // U2: acknowledge-by date for agreements issued to one person
   supersededById: uuid("superseded_by_id"),
   ...stamps,
 }, t => [index("ack_documents_person_idx").on(t.firmId, t.personId), firmFk(t)]);
