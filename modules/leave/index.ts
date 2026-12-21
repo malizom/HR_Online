@@ -90,7 +90,8 @@ async function reservedDays(tx: Tx, personId: string, leaveTypeId: string, cycle
 }
 
 /** What the person has earned by `onDate` under this policy (for jobs and live balances). */
-async function targetAccrual(tx: Tx, person: Person, policy: PolicyRow, cycle: { start: ISODate; end: ISODate }, onDate: ISODate) {
+/** What the policy alone says has accrued in the cycle by a date. */
+async function policyAccrual(tx: Tx, person: Person, policy: PolicyRow, cycle: { start: ISODate; end: ISODate }, onDate: ISODate) {
   const f = facts(person);
   let worked = 0;
   if (policy.firstMonthsRule || policy.accrualMethod === "per_days_worked") {
@@ -99,6 +100,23 @@ async function targetAccrual(tx: Tx, person: Person, policy: PolicyRow, cycle: {
     worked = daysWorked(from, onDate, person.workPattern, hol, await leaveDaysTaken(tx, person.id, from, onDate));
   }
   return accrualTo(policy, f, cycle, onDate, worked);
+}
+
+/**
+ * Accrual already contained in an imported opening balance. A balance stated "as at" a date includes everything
+ * earned in the cycle up to that date (and, for leave granted up front, the whole grant), so the portal must only
+ * add what is earned after it. Zero when the cycle has no opening balance.
+ */
+async function preOpeningAccrual(tx: Tx, person: Person, policy: PolicyRow, cycle: { start: ISODate; end: ISODate }) {
+  const [o] = await tx.select({ at: schema.leaveLedger.effectiveDate }).from(schema.leaveLedger).where(and(eq(schema.leaveLedger.personId, person.id),
+    eq(schema.leaveLedger.leaveTypeId, policy.leaveTypeId), eq(schema.leaveLedger.cycleStart, cycle.start), eq(schema.leaveLedger.entryKind, "opening")))
+    .orderBy(desc(schema.leaveLedger.effectiveDate)).limit(1);
+  return o ? policyAccrual(tx, person, policy, cycle, o.at) : 0;
+}
+
+/** Accrual the ledger should hold for the cycle by a date: the policy's figure less what an opening balance already contains. */
+export async function targetAccrual(tx: Tx, person: Person, policy: PolicyRow, cycle: { start: ISODate; end: ISODate }, onDate: ISODate) {
+  return round2(Math.max(0, (await policyAccrual(tx, person, policy, cycle, onDate)) - (await preOpeningAccrual(tx, person, policy, cycle))));
 }
 
 export interface BalanceView extends Balance { cycle: { start: ISODate; end: ISODate }; projected: number; pendingAccrual: number }
@@ -126,7 +144,8 @@ export async function balanceFor(tx: Tx, person: Person, policy: PolicyRow, onDa
   let pendingAccrual = 0;
   if (cycle.start === current.start) pendingAccrual = round2(Math.max(0, (await targetAccrual(tx, person, policy, cycle, today)) - b.accrued));
   const available = round2(b.available + pendingAccrual);
-  return { ...b, accrued: round2(b.accrued + pendingAccrual), available, cycle, projected: round2(available + remainingAccrual(policy, b.accrued + pendingAccrual)), pendingAccrual };
+  const inOpening = cycle.start === current.start ? await preOpeningAccrual(tx, person, policy, cycle) : 0;
+  return { ...b, accrued: round2(b.accrued + pendingAccrual), available, cycle, projected: round2(available + remainingAccrual(policy, b.accrued + pendingAccrual + inOpening)), pendingAccrual };
 }
 
 // ------------------------------------------------------------------ preview (doc 06 S6 live preview)
@@ -531,7 +550,16 @@ export async function calendar(tx: Tx, fromDate: string) {
     .innerJoin(schema.leaveTypes, eq(schema.leaveTypes.id, schema.leaveRequests.leaveTypeId))
     .innerJoin(schema.workflowInstances, eq(schema.workflowInstances.id, schema.leaveRequests.workflowInstanceId))
     .where(and(inArray(schema.workflowInstances.state, ["approved", "completed"]), gte(schema.leaveRequests.endDate, fromDate)));
-  return rows.filter(r => r.showsOnCalendar).map(x => ({ id: x.id, name: displayName(x), start: x.start, end: x.end }));
+  const shown = rows.filter(r => r.showsOnCalendar);
+  if (!shown.length) return [];
+  // C7/C8: who to speak to while the person is away — the colleague covering their matters, and the secretary they work with.
+  const people = new Map((await tx.select().from(schema.people)).map(p => [p.id, p]));
+  const cover = new Map<string, string>();
+  for (const c of await tx.select().from(schema.coverageRequests).where(inArray(schema.coverageRequests.leaveRequestId, shown.map(r => r.id))).orderBy(asc(schema.coverageRequests.createdAt)))
+    cover.set(c.leaveRequestId, c.coveringPersonId);   // the latest nomination wins
+  const nameOf = (id?: string | null) => { const p = id ? people.get(id) : null; return p && !p.deactivatedAt ? displayName(p) : ""; };
+  return shown.map(x => ({ id: x.id, personId: x.personId, name: displayName(x), start: x.start, end: x.end,
+    coveredBy: nameOf(cover.get(x.id)), worksWith: nameOf(people.get(x.personId)?.worksWithId) }));
 }
 
 export async function listHolidays(tx: Tx, from: ISODate, to: ISODate) {

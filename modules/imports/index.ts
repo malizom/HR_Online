@@ -2,13 +2,13 @@
  * Go-live imports (doc 07 §5; doc 06 F6): staff CSV and opening-balances CSV.
  * Validate first (row-numbered report); apply only when there are zero errors. Every run is recorded in `imports`.
  */
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { putBytes, UserError } from "@/lib/storage";
 import { audit } from "../audit";
 import { can } from "../permissions";
 import type { Ctx } from "../identity/actor";
-import { loadPolicies } from "../leave";
+import { loadPolicies, targetAccrual, todayIn } from "../leave";
 import { cycleFor, resolvePolicy } from "../leave/engine";
 import { startWorkflow } from "../workflow/engine";
 import { isRealDate } from "@/lib/csv";
@@ -86,7 +86,7 @@ async function validateStaff(tx: Tx, rows: Record<string, string>[]) {
   return { errors, depts };
 }
 
-async function validateBalances(tx: Tx, rows: Record<string, string>[]) {
+async function validateBalances(tx: Tx, rows: Record<string, string>[], today: string) {
   const errors: ImportReport["errors"] = [];
   const people = new Map((await tx.select().from(schema.people)).filter(p => p.employeeNo).map(p => [p.employeeNo!, p]));
   const prior = await tx.select().from(schema.leaveLedger).where(eq(schema.leaveLedger.entryKind, "opening"));
@@ -101,6 +101,7 @@ async function validateBalances(tx: Tx, rows: Record<string, string>[]) {
     if (!LEAVE_CODES[code] || !t) err(`leave_code must be one of ${Object.keys(LEAVE_CODES).join(", ")}`);
     const okDate = isDate(r.as_at_date);
     if (!okDate) err("as_at_date must be a real date, YYYY-MM-DD");
+    else if (r.as_at_date > today) err("as_at_date cannot be in the future");
     if (!/^-?\d+(\.\d+)?$/.test(r.available_days) || Math.abs(Number(r.available_days)) > 366) err("available_days must be a number, for example 12.5");
     const key = `${r.employee_no}|${code}`;
     if (seen.has(key)) err(`a second ${code} balance for employee_no ${r.employee_no} in the file`); seen.add(key);
@@ -132,7 +133,7 @@ export async function runImport(ctx: Ctx, kind: "staff" | "balances", csv: strin
   if (rows.length > 2000) throw new UserError("Import at most 2,000 rows at a time.");
   return withFirm(ctx.firm.id, async tx => {
     const report: ImportReport = { kind, rows: rows.length, errors: [] };
-    const v = kind === "staff" ? await validateStaff(tx, rows) : await validateBalances(tx, rows);
+    const v = kind === "staff" ? await validateStaff(tx, rows) : await validateBalances(tx, rows, todayIn(ctx.firm.timezone));
     report.errors = v.errors;
     const blobPath = `${ctx.firm.id}/imports/${kind}-${Date.now()}.csv`;
     await putBytes(ctx.firm.id, blobPath, Buffer.from(csv), "text/csv");
@@ -160,6 +161,7 @@ export async function runImport(ctx: Ctx, kind: "staff" | "balances", csv: strin
       const { policies, assignments } = await loadPolicies(tx);
       const types = new Map((await tx.select().from(schema.leaveTypes)).map(t => [t.code, t]));
       let n = 0;
+      const today = todayIn(ctx.firm.timezone);
       for (const r of rows) {
         const p = people.get(r.employee_no)!, t = types.get(LEAVE_CODES[r.leave_code.toUpperCase()])!;
         const facts = { id: p.id, startDate: p.startDate, pattern: p.workPattern, employmentType: p.employmentType, departmentId: p.departmentId };
@@ -168,6 +170,15 @@ export async function runImport(ctx: Ctx, kind: "staff" | "balances", csv: strin
         const c = cycleFor(pol, facts, r.as_at_date);
         await tx.insert(schema.leaveLedger).values({ firmId: ctx.firm.id, personId: p.id, leaveTypeId: t.id, cycleStart: c.start, cycleEnd: c.end, entryKind: "opening",
           days: Number(r.available_days), effectiveDate: r.as_at_date, sourceKind: "import", reason: `Opening balance as at ${r.as_at_date}`, policyId: pol.id, policyVersion: pol.version, createdBy: ctx.person.id });
+        // If the nightly job had already accrued leave in this cycle, that accrual is inside the stated balance too.
+        // The ledger is append-only, so a correcting entry brings recorded accrual to what is earned after the date.
+        if (c.start === cycleFor(pol, facts, today).start) {
+          const have = (await tx.select().from(schema.leaveLedger).where(and(eq(schema.leaveLedger.personId, p.id), eq(schema.leaveLedger.leaveTypeId, t.id),
+            eq(schema.leaveLedger.cycleStart, c.start), eq(schema.leaveLedger.entryKind, "accrual")))).reduce((s, l) => s + Number(l.days), 0);
+          const diff = Math.round(((await targetAccrual(tx, p, pol, c, today)) - have) * 100) / 100;
+          if (diff !== 0) await tx.insert(schema.leaveLedger).values({ firmId: ctx.firm.id, personId: p.id, leaveTypeId: t.id, cycleStart: c.start, cycleEnd: c.end, entryKind: "accrual",
+            days: diff, effectiveDate: today, sourceKind: "import", reason: `Accrual restated from the opening balance as at ${r.as_at_date}`, policyId: pol.id, policyVersion: pol.version, createdBy: ctx.person.id });
+        }
         n++;
       }
       report.applied = n;

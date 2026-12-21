@@ -790,8 +790,10 @@ export function Roster({ data, post, busy }: { data: HrData; post?: Post; busy?:
       <div className="sectiontitle"><h2>Who’s in this week <Rel r="R2" /></h2>
         <span className="inline"><button onClick={() => shift(-1)}>Previous</button><button onClick={() => setWeek(undefined)}>This week</button><button onClick={() => shift(1)}>Next</button></span></div>
       <p className="muted">For reception: office, remote, court or away. Reasons for leave are never shown.</p>
+      {r.covering?.length > 0 && <div className="notice"><b>Away today — who to put callers through to</b>
+        {r.covering.map((c: any, i: number) => <div key={i}>{c.away} (back after {shortDate(c.until)}): {[c.coveredBy && `matters covered by ${c.coveredBy}`, c.worksWith && `secretary ${c.worksWith}`].filter(Boolean).join("; ")}</div>)}</div>}
       <div style={{ overflowX: "auto" }}><table className="grid roster"><thead><tr><th>Person</th>{r.days.map((d: any) => <th key={d.date}>{d.label.split(" ").slice(0, 3).join(" ")}{d.holiday && <><br /><small>{d.holiday}</small></>}</th>)}</tr></thead>
-        <tbody>{r.people.map((p: any) => <tr key={p.id}><td><b>{p.name}</b><br /><small>{p.title}</small></td>{p.cells.map((c: string, i: number) => <td key={i} className={"cell " + cls(c)}>{c}</td>)}</tr>)}</tbody></table></div>
+        <tbody>{r.people.map((p: any) => <tr key={p.id}><td><b>{p.name}</b><br /><small>{p.title}{p.worksWith ? ` · secretary: ${p.worksWith}` : ""}{p.supports?.length ? ` · works with ${p.supports.join(", ")}` : ""}</small></td>{p.cells.map((c: string, i: number) => <td key={i} className={"cell " + cls(c)}>{c}</td>)}</tr>)}</tbody></table></div>
       {data.me.role !== "viewer" && <p className="muted-inline">Court and remote days come from approved requests. A tick (✓) marks a status recorded on the day.</p>}
       {r.canRecord && post && (
         <form className="inline" onSubmit={async e => { const f = form(e); if (await post({ action: "attendance", ...f }, { reload: false })) reload(); }}>

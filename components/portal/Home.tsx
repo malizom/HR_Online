@@ -163,7 +163,7 @@ export function TeamCalendar({ data }: { data: HrData }) {
       </div>
       <input className="search" placeholder="Search a team member…" value={search} onChange={e => setSearch(e.target.value)} />
       {(filter === "Away now" ? awayNow : filter === "Upcoming" ? upcoming : [...awayNow, ...upcoming]).filter(e => e.name.toLowerCase().includes(search.toLowerCase())).map(e => (
-        <div className="listrow" key={e.id}><div className="avatar">{e.name[0]}</div><b className="grow">{e.name}</b><span>{range(e.start, e.end)}</span><Badge s={e.start <= today ? "Away now" : "Upcoming"} /></div>
+        <div className="listrow" key={e.id}><div className="avatar">{e.name[0]}</div><span className="grow"><b>{e.name}</b>{(e.coveredBy || e.worksWith) && <><br /><small>{[e.coveredBy && `Matters covered by ${e.coveredBy}`, e.worksWith && `Secretary: ${e.worksWith}`].filter(Boolean).join(" · ")}</small></>}</span><span>{range(e.start, e.end)}</span><Badge s={e.start <= today ? "Away now" : "Upcoming"} /></div>
       ))}
       {cal.length === 0 && <div className="empty"><CalendarDays size={35} /><h3>A clear calendar, for now.</h3><p>Approved leave will appear here.</p></div>}
     </div>

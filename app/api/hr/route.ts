@@ -18,7 +18,7 @@ import { addStaff, sendInvitations, displayName, listDepartments, listPeople, up
 import { completeOnboarding, submitOnboarding } from "@/modules/onboarding";
 import { downloadDocument, listCategories, listDocuments, reviewDocument, uploadDocument } from "@/modules/documents";
 import { attachCertificate, balancesFor, calendar, confirmHandover, decideLeave, listHolidays, listLeave, listLeaveTypes, previewLeave, requestLeave } from "@/modules/leave";
-import { acknowledge, adminDashboard, auditView, issueParticulars, managerDashboard, myInformation, payrollExport, pendingAcknowledgements, personFile, reactivatePerson, reports, saveEmergencyContact, setLastWorkingDay, updatePerson } from "@/modules/admin";
+import { acknowledge, leaveLiability, timeRecord, adminDashboard, auditView, issueParticulars, managerDashboard, myInformation, payrollExport, pendingAcknowledgements, personFile, reactivatePerson, reports, saveEmergencyContact, setLastWorkingDay, updatePerson } from "@/modules/admin";
 import { addHoliday, applyClosure, changePolicy, createDelegation, listDelegations, previewClosure, revokeDelegation, setRoute, settingsView, updateBranding } from "@/modules/settings";
 import { runImport } from "@/modules/imports";
 import * as hr from "@/modules/hr";
@@ -117,7 +117,7 @@ async function state(ctx: Ctx) {
     const shape = (p: (typeof peopleRows)[number]["p"], dept: string | null) => ({
       id: p.id, owner: p.id, name: displayName(p), email: p.workEmail, role: p.role,
       status: ONBOARDING_LABEL[p.onboardingStatus], admitted: p.isAdmittedAttorney, phone: p.phone ?? "", title: p.jobTitle ?? "",
-      department: dept ?? "", departmentId: p.departmentId, start: p.startDate ?? "", reportsToId: p.reportsToId,
+      department: dept ?? "", departmentId: p.departmentId, start: p.startDate ?? "", reportsToId: p.reportsToId, worksWithId: p.worksWithId,
       employmentStatus: p.employmentStatus, employeeNo: p.employeeNo ?? "", isFeeEarner: p.isFeeEarner, deactivated: !!p.deactivatedAt,
     });
     const meRow = peopleRows.find(r => r.p.id === ctx.person.id);
@@ -194,6 +194,8 @@ export async function POST(req: Request) {
       case "notice": await setLastWorkingDay(ctx, String(body.id), body); break;
       case "import": return NextResponse.json(await runImport(ctx, body.kind === "balances" ? "balances" : "staff", String(body.csv ?? ""), !!body.apply));
       case "payroll": return NextResponse.json(await payrollExport(ctx, body));
+      case "leave-liability": return NextResponse.json(await leaveLiability(ctx, body));
+      case "time-record": return NextResponse.json(await timeRecord(ctx, body));
       case "add": await addStaff(ctx, body, portalUrl(req)); break;
       case "invite-all": return NextResponse.json(await sendInvitations(ctx, portalUrl(req)));
       case "onboard": await completeOnboarding(ctx, String(body.id)); break;

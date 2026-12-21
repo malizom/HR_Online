@@ -52,6 +52,8 @@ const ADMIN_WRITES = [
   { action: "particulars", id: sarah }, { action: "notice", id: sarah, lastWorkingDay: D },
   { action: "import", kind: "staff", csv: "first_name,last_name,work_email\nA,B,a@b.test\n", apply: true },
   { action: "payroll", from: "2026-10-01", to: "2026-10-31" },
+  { action: "leave-liability", asAt: "2026-11-03" }, { action: "time-record", from: "2026-10-01", to: "2026-10-31" },
+  { action: "person", id: pieter, changes: { worksWithId: sarah } },
   { action: "add", firstName: "A", lastName: "B", email: "new@demo.test" },
   { action: "onboard", id: id("thabo.") }, { action: "document", id: sarahDoc, status: "Verified" },
   { action: "hr-contact", id: sarah, phone: "000" }, { action: "hr-sensitive", id: sarah, idNumber: "1" },

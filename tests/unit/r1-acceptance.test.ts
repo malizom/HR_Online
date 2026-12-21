@@ -175,7 +175,9 @@ describe("leave rules", () => {
     await decideLeave(await ctxFor("manager"), r.id, "approve");
     const cal = await withFirm(firmId, tx => calendar(tx, "2026-01-01"));
     expect(cal).toHaveLength(1);
-    expect(Object.keys(cal[0]).sort()).toEqual(["end", "id", "name", "start"]);
+    // Names, dates and who to contact instead (cover and secretary): never the leave type or the reason.
+    expect(Object.keys(cal[0]).sort()).toEqual(["coveredBy", "end", "id", "name", "personId", "start", "worksWith"]);
+    expect(JSON.stringify(cal)).not.toMatch(/annual/i);
     expect(JSON.stringify(cal)).not.toContain("Private reason");
     const seenByOther = await withFirm(firmId, async tx => listLeave(tx, await ctxFor("other")));
     expect(seenByOther.every(l => l.owner === ids.other)).toBe(true);

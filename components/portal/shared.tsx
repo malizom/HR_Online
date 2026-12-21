@@ -5,7 +5,7 @@ import { useState } from "react";
 export type Role = "admin" | "manager" | "staff" | "viewer";
 export type Person = {
   id: string; owner: string; name: string; email: string; role: Role; status: "Draft" | "In review" | "Complete"; admitted: boolean;
-  phone?: string; title?: string; department?: string; departmentId?: string | null; start?: string; reportsToId?: string | null;
+  phone?: string; title?: string; department?: string; departmentId?: string | null; start?: string; reportsToId?: string | null; worksWithId?: string | null;
   deactivated?: boolean; isManager?: boolean; directReports?: number; isFeeEarner?: boolean; employeeNo?: string; employmentStatus?: string; lastWorkingDay?: string; employmentType?: string;
 };
 export type Doc = { id: string; owner: string; category: string; name: string; status: string; reason?: string; replacement?: boolean };
@@ -21,7 +21,7 @@ export type Balance = {
   taken: number; reserved: number; accrued: number; carriedIn: number; carriedExpires: string | null;
   statement: { date: string; kind: string; days: number; reason: string }[];
 };
-export type CalEntry = { id: string; name: string; start: string; end: string };
+export type CalEntry = { id: string; name: string; start: string; end: string; coveredBy?: string; worksWith?: string };
 export type Category = { code: string; label: string; description: string; appliesWhen: string; required: boolean };
 export type Colleague = { id: string; name: string; department: string; isFeeEarner: boolean; title: string };
 export type HrData = {

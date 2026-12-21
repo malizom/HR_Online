@@ -83,3 +83,6 @@ form.inline select,form.inline input,.inline>select,.inline>input{width:auto;min
 form.inline label{margin:0}form.inline label.grow,form.inline input.grow{flex:1}
 table.roster{border-collapse:separate;border-spacing:3px;background:none}table.roster td.cell{background-image:none}
 .listrow.wrap>form.inline{flex-basis:100%;margin-top:6px}
+
+/* C8: where reception sends callers for people who are away today */
+.notice{border-left:4px solid var(--accent,#6a9872);background:rgba(106,152,114,.10);padding:10px 14px;border-radius:6px;margin:10px 0;display:grid;gap:4px}
