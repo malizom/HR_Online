@@ -105,6 +105,8 @@ export const ackDocuments = pgTable("ack_documents", {
   firmId: firmId(),
   kind: ackKind("kind").notNull(),
   personId: uuid("person_id").references(() => people.id), // null = firm-wide
+  /** A9: a statutory notice ("bcea_rights") is displayed to everyone and needs no acknowledgement. Null = an ordinary policy. */
+  noticeCode: text("notice_code"),
   title: text("title").notNull(),
   version: integer("version").notNull(),
   blobPath: text("blob_path").notNull(),

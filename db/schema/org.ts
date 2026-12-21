@@ -100,6 +100,10 @@ export const personSensitive = pgTable("person_sensitive", {
   bankName: text("bank_name"),
   bankAccountEnc: bytea("bank_account_enc"),
   bankBranchCodeEnc: bytea("bank_branch_code_enc"),
+  /** D9: optional details the person chooses to give. Encrypted JSON; kept only while their consent stands. */
+  nextOfKinEnc: bytea("next_of_kin_enc"),
+  medicalAidEnc: bytea("medical_aid_enc"),
+  optionalConsentAt: timestamp("optional_consent_at", { withTimezone: true }),
   bankAccountType: text("bank_account_type"),
   addressEnc: bytea("address_enc"),
   keyVersion: integer("key_version").notNull().default(1),

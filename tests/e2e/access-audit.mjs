@@ -66,7 +66,8 @@ const ADMIN_WRITES = [
   { action: "payroll-changes", from: "2026-10-01", to: "2026-10-31" },
   { action: "attendance", personId: sarah, date: "2026-11-02", status: "office" },
   { action: "agreement", personId: sarah, kind: "confidentiality", title: "x", body: "y" },
-  { action: "reactivate", id: sarah }, { action: "invite-all" }, { action: "review-start", personId: sarah, period: "2026 H2", due: D },
+  { action: "reactivate", id: sarah }, { action: "invite-all" },
+  { action: "policy-publish", title: "Fake notice", body: "Not a real notice.", notice: "bcea_rights" }, { action: "review-start", personId: sarah, period: "2026 H2", due: D },
   { action: "delegate", delegatorId: matodzi, delegateId: pieter, start: D, end: D },
   { action: "leave", type: "annual", start: D, end: D, personId: sarah },
   ...IDOR,
@@ -91,6 +92,11 @@ for (const [who, email] of [["staff", "pieter.paralegal@demo.test"], ["manager",
   // Reports: managers get their team only; staff and reception get nothing.
   const rep = await s.get("?view=reports");
   if (who === "manager" ? rep.body.scope !== "team" : rep.status < 400) flag(who, "GET ?view=reports", rep);
+  // R4: search returns only the searcher's own documents, and reception gets people only.
+  const found = (await s.post({ action: "search", q: "id.pdf" })).body;
+  if ((found.documents ?? []).length) flag(who, "search returned another person's document", { status: 200, body: found.documents });
+  const anyone = (await s.post({ action: "search", q: "sarah" })).body;
+  if (who === "reception" && ((anyone.documents ?? []).length || (anyone.requests ?? []).length)) flag(who, "search returned documents or requests to reception", { status: 200, body: anyone });
   const st = (await s.get("")).body;
   if ((st.documents ?? []).some(d => d.owner !== S.people.find(p => p.email === email).id)) flag(who, "state lists other people's documents", { status: 200, body: "" });
   if (st.settings || st.dashboard) flag(who, "state includes HR settings/dashboard", { status: 200, body: "" });

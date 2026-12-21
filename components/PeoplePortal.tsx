@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Announcements, Assets, Cases, Credentials, Offboarding, Performance, Policies, Requests, Roster } from "./portal/Hr";
 import { Badge, RELEASE, Rel, type HrData } from "./portal/shared";
+import { GlobalSearch } from "./portal/Search";
 import { Approvals, MyLeave } from "./portal/Leave";
 import { Home, Profile, TeamCalendar } from "./portal/Home";
 import { Audit, DocumentReview, People, Reports, Settings } from "./portal/Admin";
@@ -117,6 +118,7 @@ export default function PeoplePortal() {
       <section className="main">
         <header>
           <span>Workspace <ChevronRight size={14} /> <b>{page}</b></span>
+          {data && <GlobalSearch post={post} go={p => { if (data.nav.includes(p)) { setPage(p); setError(""); } }} />}
           <div><span className="private"><ShieldCheck size={14} /> Private workspace</span><div className="avatar small">M</div></div>
         </header>
 

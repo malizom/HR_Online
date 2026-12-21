@@ -132,6 +132,7 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
               <dt>Account</dt><dd>{p.sensitive.bankAccount || "—"}{p.sensitive.branchCode ? ` · branch ${p.sensitive.branchCode}` : ""}</dd>
             </dl>
             <p className="muted-inline">Encrypted at rest. Every view is recorded in the access log.{!isAdmin && " To change these, send HR the supporting document."}</p>
+            <OptionalDetails p={p} own={id === data.me.id} act={act} busy={busy} />
             {isAdmin && (
               <details><summary>Update (HR, from a verified document)</summary>
                 <form onSubmit={e => act({ action: "hr-sensitive", id, ...form(e) })}>
@@ -410,8 +411,50 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
 // Policies (G2, G3)
 // =====================================================================================================================
 
+/** D9: next of kin and medical aid. Optional; only the person enters them, with consent, and can remove them at any time. */
+function OptionalDetails({ p, own, act, busy }: { p: any; own: boolean; act: (body: Record<string, unknown>) => unknown; busy: boolean }) {
+  const o = p.optional ?? { consentAt: null, nextOfKin: null, medicalAid: null };
+  const k = o.nextOfKin, m = o.medicalAid;
+  const save = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const kin = f.kinName || f.kinRelationship || f.kinPhone ? { name: f.kinName, relationship: f.kinRelationship, phone: f.kinPhone } : undefined;
+    const aid = f.scheme || f.memberNo ? { scheme: f.scheme, plan: f.plan || undefined, memberNo: f.memberNo, dependants: f.dependants || undefined } : undefined;
+    act({ action: "optional-details", consent: f.consent === "on", nextOfKin: kin, medicalAid: aid });
+  };
+  return (<>
+    <h4>Next of kin and medical aid (optional)</h4>
+    {!o.consentAt && !own && <p className="muted">Not provided. Only the person can add these, and only with their consent.</p>}
+    {o.consentAt && (
+      <dl className="kv">
+        <dt>Next of kin</dt><dd>{k ? `${k.name} (${k.relationship}) · ${k.phone}` : "—"}</dd>
+        <dt>Medical aid</dt><dd>{m ? `${m.scheme}${m.plan ? `, ${m.plan}` : ""} · member ${m.memberNo}` : "—"}</dd>
+        {m?.dependants && <><dt>Dependants</dt><dd>{m.dependants}</dd></>}
+        <dt>Consent given</dt><dd>{longDate(String(o.consentAt).slice(0, 10))}</dd>
+      </dl>)}
+    {own && (
+      <details open={!o.consentAt ? undefined : false}><summary>{o.consentAt ? "Change or remove" : "Add these details"}</summary>
+        <p className="muted">You do not have to give these. They help the firm reach someone for you in an emergency and deal with your medical aid. They are encrypted, and only you and HR can see them.</p>
+        <form onSubmit={save}>
+          <div className="formgrid">
+            <label>Next of kin: name<input name="kinName" defaultValue={k?.name ?? ""} autoComplete="off" /></label>
+            <label>Relationship<input name="kinRelationship" defaultValue={k?.relationship ?? ""} /></label>
+            <label>Phone<input name="kinPhone" type="tel" defaultValue={k?.phone ?? ""} /></label>
+            <label>Medical aid scheme<input name="scheme" defaultValue={m?.scheme ?? ""} /></label>
+            <label>Plan<input name="plan" defaultValue={m?.plan ?? ""} /></label>
+            <label>Membership number<input name="memberNo" defaultValue={m?.memberNo ?? ""} autoComplete="off" /></label>
+            <label>Dependants on the scheme<input name="dependants" defaultValue={m?.dependants ?? ""} /></label>
+          </div>
+          <label className="check"><input type="checkbox" name="consent" required /> I consent to the firm keeping these details for the purposes above. I can remove them at any time.</label>
+          <div className="formfooter"><span>Leave a section blank to remove it.</span>
+            <span>{o.consentAt && <button type="button" disabled={busy} onClick={() => act({ action: "optional-details-withdraw" })}>Withdraw consent and delete</button>} <button className="primary" disabled={busy}>Save</button></span></div>
+        </form>
+      </details>)}
+  </>);
+}
+
 export function Policies({ data, post, busy }: { data: HrData; post: Post; busy: boolean }) {
-  const [open, setOpen] = useState<string | null>(data.policies.find(p => !p.acknowledgedAt)?.id ?? null);
+  const [open, setOpen] = useState<string | null>(data.policies.find(p => !p.acknowledgedAt && !p.notice)?.id ?? null);
   const isAdmin = data.me.role === "admin";
   return (<>
     <div className="card">
@@ -421,13 +464,14 @@ export function Policies({ data, post, busy }: { data: HrData; post: Post; busy:
         <div key={p.id} className="policy">
           <div className="listrow">
             <span className="grow"><b>{p.title}</b> · version {p.version} · issued {shortDate(p.issuedAt)}</span>
-            {isAdmin && <small>{p.ackCount} of {p.staffCount} acknowledged</small>}
-            <Badge s={p.acknowledgedAt ? "Acknowledged" : "Not acknowledged"} />
+            {isAdmin && !p.notice && <small>{p.ackCount} of {p.staffCount} acknowledged</small>}
+            {p.notice ? <Badge s="Statutory notice" /> : <Badge s={p.acknowledgedAt ? "Acknowledged" : "Not acknowledged"} />}
             <button onClick={() => setOpen(open === p.id ? null : p.id)}>{open === p.id ? "Close" : "Read"}</button>
           </div>
           {open === p.id && (<>
             <div className="particulars"><Rich text={p.text} /></div>
-            {p.acknowledgedAt ? <p className="muted-inline">You acknowledged this on {when(p.acknowledgedAt)}.</p>
+            {p.notice ? <p className="muted-inline">The firm displays this notice as the law requires. There is nothing to acknowledge.</p>
+              : p.acknowledgedAt ? <p className="muted-inline">You acknowledged this on {when(p.acknowledgedAt)}.</p>
               : <div className="formfooter"><span>Acknowledging records which version you read, and when.</span><button className="primary" disabled={busy} onClick={() => post({ action: "acknowledge", id: p.id })}>I have read and understood this policy</button></div>}
           </>)}
         </div>
@@ -440,7 +484,10 @@ export function Policies({ data, post, busy }: { data: HrData; post: Post; busy:
           <label>Title (same title = new version)<input name="title" required list="policy-titles" /></label>
           <datalist id="policy-titles">{data.policies.map(p => <option key={p.id} value={p.title} />)}</datalist>
           <label>Text<textarea name="body" rows={8} required /></label>
-          <div className="formfooter"><span>Everyone is asked to acknowledge it.</span><button className="primary" disabled={busy}>Publish</button></div>
+          <label>Kind<select name="notice" defaultValue=""><option value="">Policy: everyone is asked to acknowledge it</option>
+            <option value="bcea_rights">Statutory notice: summary of employee rights (BCEA section 30), displayed only</option></select></label>
+          <p className="muted">For the summary of employee rights, paste the prescribed summary or say where staff can read it, and publish one copy for each language used at the firm.</p>
+          <div className="formfooter"><span>Policies are sent to everyone to acknowledge. Statutory notices are displayed without an acknowledgement.</span><button className="primary" disabled={busy}>Publish</button></div>
         </form>
       </div>
     )}

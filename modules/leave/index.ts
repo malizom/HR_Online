@@ -305,6 +305,8 @@ export async function requestLeave(ctx: Ctx, raw: unknown, portalUrl: string) {
     const person = await subjectPerson(tx, ctx, input.personId);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`leave:${person.id}`}))`); // one request at a time per person (V4/V8 races)
     const p = await compute(tx, ctx, person, input);
+    // A11: someone who has not started yet can finish onboarding, but leave only runs from their first day.
+    if (person.startDate && p.start < person.startDate) throw new UserError(`Leave cannot start before your first day, ${longDate(person.startDate)}.`);
     if (!p.validation.ok) throw new UserError(p.validation.error!);
 
     let coverPerson: Person | undefined;
