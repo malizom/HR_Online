@@ -138,6 +138,7 @@ export const notifications = pgTable("notifications", {
   status: notificationStatus("status").notNull().default("queued"),
   providerMessageId: text("provider_message_id"),
   error: text("error"),
+  attempts: integer("attempts").notNull().default(0),
   dedupeKey: text("dedupe_key").notNull(),
   ...createdOnly,
 }, t => [

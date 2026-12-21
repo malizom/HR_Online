@@ -594,6 +594,7 @@ export async function accruePerson(tx: Tx, firmId: string, person: Person, today
 
 export async function accrueAll(firmId: string, today: ISODate) {
   return withFirm(firmId, async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`jobs:${firmId}`}))`); // a scheduled and a manual run never write the ledger together
     const people = await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt)));
     let entries = 0;
     for (const p of people) entries += await accruePerson(tx, firmId, p, today);
@@ -604,6 +605,7 @@ export async function accrueAll(firmId: string, today: ISODate) {
 /** Carry-over at cycle end and expiry of carried days; excess becomes a proposal to HR, never an automatic forfeiture. */
 export async function cycleEndAll(firmId: string, today: ISODate) {
   return withFirm(firmId, async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`jobs:${firmId}`}))`);
     const { policies, assignments } = await loadPolicies(tx);
     const people = await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt)));
     const admins = people.filter(p => p.role === "admin");

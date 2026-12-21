@@ -9,6 +9,7 @@ import { z } from "zod";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { putBytes, UserError } from "@/lib/storage";
 import { hashIdentifier } from "@/lib/crypto";
+import { csvCell } from "@/lib/csv";
 import type { Person } from "@/db/schema";
 import { audit, logAccess } from "../audit";
 import { can } from "../permissions";
@@ -328,7 +329,6 @@ export async function reports(ctx: Ctx, year: number) {
 // ------------------------------------------------------------------ payroll leave export (doc 07 §4, ADR-12)
 
 const LEAVE_CODE: Record<string, string> = { annual: "ANN", sick: "SICK", family: "FAM", parental: "PAR", study: "STUDY", unpaid: "UNPAID", other: "OTHER" };
-const csvCell = (v: unknown) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 export async function payrollExport(ctx: Ctx, raw: unknown) {
   need(can(who(ctx), "payroll.export"));

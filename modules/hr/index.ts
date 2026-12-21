@@ -10,6 +10,7 @@ import { schema, withFirm, type Tx } from "@/lib/db";
 import { getBytes, putBytes, UserError } from "@/lib/storage";
 import { decrypt, encrypt, lookupHash } from "@/lib/crypto";
 import { formatRand, fromCents, toCents } from "@/lib/money";
+import { csvCell } from "@/lib/csv";
 import type { Person } from "@/db/schema";
 import { audit, logAccess } from "../audit";
 import { can } from "../permissions";
@@ -859,7 +860,7 @@ export async function payrollChanges(ctx: Ctx, raw: unknown) {
     }
     await audit(tx, ctx.actor, "export.payroll_changes", "export", null, { from, to, lines: lines.length });
     void names;
-    const csv = ["employee_no,name,change,detail,quantity", ...lines.map(l => [l.employeeNo, l.name, l.change, l.detail, l.quantity].map(v => /[",]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v).join(","))].join("\n") + "\n";
+    const csv = ["employee_no,name,change,detail,quantity", ...lines.map(l => [l.employeeNo, l.name, l.change, l.detail, l.quantity].map(csvCell).join(","))].join("\n") + "\n";
     return { lines, csv, fileName: `payroll-changes-${from}-to-${to}.csv` };
   });
 }

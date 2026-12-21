@@ -2,7 +2,7 @@
  * Firm settings (doc 06 S15, S17): branding, leave policies (versioned), holidays, closures, approval routes, delegation.
  * Changing an entitlement never requires code (doc 04 §2): a policy change is a new version row.
  */
-import { and, asc, desc, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { UserError } from "@/lib/storage";
@@ -11,12 +11,13 @@ import { can } from "../permissions";
 import type { Ctx } from "../identity/actor";
 import { displayName } from "../people";
 import { cycleFor, workingDays, addDays, type PolicyRow } from "../leave/engine";
-import { holidaysBetween, loadPolicies, todayIn } from "../leave";
+import { ACTIVE, holidaysBetween, loadPolicies, todayIn } from "../leave";
+import { isRealDate } from "@/lib/csv";
 import { resolvePolicy } from "../leave/engine";
 
 const who = (ctx: Ctx) => ({ id: ctx.person.id, role: ctx.person.role, isManager: ctx.isManager });
 const requireAdmin = (ctx: Ctx) => { if (!can(who(ctx), "settings.manage")) throw new UserError("Only HR can change settings.", 403); };
-const ISO = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const ISO = z.string().refine(isRealDate);
 
 export async function settingsView(tx: Tx) {
   const [settings] = await tx.select().from(schema.firmSettings);
@@ -98,9 +99,16 @@ async function closureImpact(tx: Tx, c: { start: string; end: string; leaveTypeI
   const people = await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt), eq(schema.people.onboardingStatus, "complete")));
   const hol = await holidaysBetween(tx, c.start, c.end);
   const { policies, assignments } = await loadPolicies(tx);
+  // Days a person has already booked as leave of the same type (pending or approved) are deducted by that request,
+  // so the closure must not deduct them a second time.
+  const booked = await tx.select({ personId: schema.leaveRequests.personId, start: schema.leaveRequests.startDate, end: schema.leaveRequests.endDate }).from(schema.leaveRequests)
+    .innerJoin(schema.workflowInstances, eq(schema.workflowInstances.id, schema.leaveRequests.workflowInstanceId))
+    .where(and(eq(schema.leaveRequests.leaveTypeId, c.leaveTypeId), inArray(schema.workflowInstances.state, ACTIVE), lte(schema.leaveRequests.startDate, c.end), gte(schema.leaveRequests.endDate, c.start)));
   return people.filter(p => !c.excludes.includes(p.id)).map(p => {
     const pol = resolvePolicy(policies, assignments, { id: p.id, startDate: p.startDate, pattern: p.workPattern, employmentType: p.employmentType, departmentId: p.departmentId }, c.leaveTypeId, c.start);
-    return { person: p, policy: pol as PolicyRow | null, days: workingDays({ start: c.start, end: c.end, pattern: p.workPattern, holidays: hol }).total };
+    const already: string[] = [];
+    for (const b of booked) if (b.personId === p.id) for (let d = b.start < c.start ? c.start : b.start; d <= b.end && d <= c.end; d = addDays(d, 1)) already.push(d);
+    return { person: p, policy: pol as PolicyRow | null, days: workingDays({ start: c.start, end: c.end, pattern: p.workPattern, holidays: hol, closureDates: already }).total };
   });
 }
 
@@ -123,6 +131,11 @@ export async function applyClosure(ctx: Ctx, raw: unknown) {
   return withFirm(ctx.firm.id, async tx => {
     const [t] = await tx.select().from(schema.leaveTypes).where(eq(schema.leaveTypes.code, r.data.type));
     if (!t) throw new UserError("Unknown leave type.");
+    // Applying the same closure twice would deduct everyone twice, and the ledger cannot be edited afterwards.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`closure:${ctx.firm.id}`}))`);
+    const [clash] = await tx.select().from(schema.firmClosures).where(and(eq(schema.firmClosures.leaveTypeId, t.id), sql`${schema.firmClosures.appliedAt} is not null`,
+      lte(schema.firmClosures.startDate, r.data.end), gte(schema.firmClosures.endDate, r.data.start)));
+    if (clash) throw new UserError(`"${clash.name}" (${clash.startDate} to ${clash.endDate}) already covers some of these dates. Choose dates that do not overlap it.`);
     const [c] = await tx.insert(schema.firmClosures).values({ firmId: ctx.firm.id, name: r.data.name, startDate: r.data.start, endDate: r.data.end, leaveTypeId: t.id,
       excludesPeople: r.data.excludes, appliedAt: new Date(), appliedBy: ctx.person.id, createdBy: ctx.person.id }).returning();
     let entries = 0;
