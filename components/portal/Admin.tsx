@@ -231,6 +231,37 @@ export function Reports({ data, post, busy }: { data: HrData; post: Post; busy: 
   </>);
 }
 
+/** P4/N6: how long records are kept after someone leaves, and who has reached the end of a period. Nothing is removed here. */
+function Retention({ post, busy }: { post: Post; busy: boolean }) {
+  const [r, setR] = useState<any>(null);
+  const [err, setErr] = useState("");
+  const load = () => get("view=retention").then(setR).catch(e => setErr(e.message));
+  useEffect(() => { load(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (err) return <div className="card"><p className="error">{err}</p></div>;
+  if (!r) return <div className="card"><p className="muted">Loading…</p></div>;
+  return (<>
+    <div className="card">
+      <h2>How long records are kept</h2>
+      <p className="muted">Once someone has left, their record is read-only. Each class of record is kept for the period below, counted from their last working day. You can keep records longer than the legal minimum, not shorter.</p>
+      {r.schedule.map((s: any) => (
+        <form key={s.class} className="listrow wrap" onSubmit={async e => { e.preventDefault(); if (await post({ action: "retention", class: s.class, years: new FormData(e.currentTarget).get("years") })) load(); }}>
+          <span className="grow"><b>{s.label}</b><br /><small>{s.covers}. Legal minimum {s.minimumYears} years.</small></span>
+          <label className="inline">Keep for<input name="years" type="number" min={s.minimumYears} max={50} defaultValue={s.years} required style={{ width: 80 }} aria-label={`Years to keep ${s.label}`} /> years</label>
+          <button disabled={busy}>Save</button>
+        </form>))}
+    </div>
+    <div className="card">
+      <h2>People who have left</h2>
+      <p className="muted">{r.reached ? `${r.reached} ${r.reached === 1 ? "person has" : "people have"} records past a retention period.` : "Nobody’s records have reached the end of a retention period."} This is a review list. The portal does not remove anything yet.</p>
+      {r.rows.length === 0 ? <p className="muted">Nobody has left the firm.</p> : (
+        <div className="tablewrap"><table className="grid"><thead><tr><th>Person</th><th>Last working day</th><th>Employment records until</th><th>Payroll records until</th><th>Still held</th></tr></thead>
+          <tbody>{r.rows.map((x: any) => <tr key={x.personId}><td>{x.name}</td><td>{shortDate(x.lastWorkingDay)}</td>
+            <td>{shortDate(x.employmentDue)} {x.employmentReached && <Badge s="Period ended" />}</td><td>{shortDate(x.payrollDue)} {x.payrollReached && <Badge s="Period ended" />}</td>
+            <td>{x.documents} document{x.documents === 1 ? "" : "s"}{x.hasSensitive ? ", identity and banking details" : ""}</td></tr>)}</tbody></table></div>)}
+    </div>
+  </>);
+}
+
 /** B12 leave liability in days, and B15 the derived record of time worked. Both download as CSV. */
 function LiabilityAndTime({ post, busy, today, monthStart }: { post: Post; busy: boolean; today: string; monthStart: string }) {
   const [liab, setLiab] = useState<any>(null);
@@ -276,7 +307,9 @@ export function Settings({ data, post, busy }: { data: HrData; post: Post; busy:
   if (!s) return null;
   const top = data.people.filter(p => !p.reportsToId);
   return (<>
-    <div className="tabs">{["Leave policies", "Holidays & closures", "Approval routes", "Delegations", "Branding"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
+    <div className="tabs">{["Leave policies", "Holidays & closures", "Approval routes", "Delegations", "Branding", "Records retention"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
+
+    {tab === "Records retention" && <Retention post={post} busy={busy} />}
 
     {tab === "Leave policies" && (
       <div className="card">

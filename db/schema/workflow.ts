@@ -139,6 +139,8 @@ export const notifications = pgTable("notifications", {
   providerMessageId: text("provider_message_id"),
   error: text("error"),
   attempts: integer("attempts").notNull().default(0),
+  /** R1: held for the recipient's daily summary instead of being sent on its own. */
+  digest: boolean("digest").notNull().default(false),
   dedupeKey: text("dedupe_key").notNull(),
   ...createdOnly,
 }, t => [

@@ -43,3 +43,26 @@ export function lookupHash(firmId: string, value: string): Buffer {
 /** Hash for IPs and other telemetry identifiers — never stored raw. */
 export const hashIdentifier = (v: string | null | undefined) =>
   v ? crypto.createHash("sha256").update(v).digest("hex").slice(0, 32) : null;
+
+/**
+ * A signed, expiring token (R2: approve or decline from an email). The payload is readable but cannot be altered:
+ * it is signed with a key derived for this firm and this purpose only, so a token from one firm or for another
+ * purpose never verifies.
+ */
+export function signToken(firmId: string, purpose: string, payload: Record<string, unknown>, ttlSeconds: number): string {
+  const body = Buffer.from(JSON.stringify({ ...payload, exp: Math.floor(Date.now() / 1000) + ttlSeconds })).toString("base64url");
+  const mac = crypto.createHmac("sha256", firmKey(firmId, "mac")).update(`token:${purpose}:${body}`).digest("base64url");
+  return `${body}.${mac}`;
+}
+
+export function verifyToken<T extends Record<string, unknown>>(firmId: string, purpose: string, token: string): (T & { exp: number }) | null {
+  const [body, mac, extra] = String(token ?? "").split(".");
+  if (!body || !mac || extra !== undefined) return null;
+  const want = crypto.createHmac("sha256", firmKey(firmId, "mac")).update(`token:${purpose}:${body}`).digest();
+  const got = Buffer.from(mac, "base64url");
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as T & { exp: number };
+    return typeof p.exp === "number" && p.exp >= Math.floor(Date.now() / 1000) ? p : null;
+  } catch { return null; }
+}

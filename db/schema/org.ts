@@ -57,6 +57,8 @@ export const people = pgTable("people", {
   role: personRole("role").notNull().default("staff"),
   departmentId: uuid("department_id"),
   reportsToId: uuid("reports_to_id"),
+  /** R1: "immediate" sends each email as it happens; "digest" holds them for one daily summary. */
+  notifyMode: text("notify_mode").notNull().default("immediate"),
   /** C7: the secretary or assistant who works with this person; callers are pointed to them when the person is away. */
   worksWithId: uuid("works_with_id"),
   jobTitle: text("job_title"),

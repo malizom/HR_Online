@@ -18,13 +18,20 @@ export interface Enqueue {
  * when an inbox is built; a caller can still ask for it explicitly.
  */
 export async function enqueue(tx: Tx, n: Enqueue) {
+  // R1: someone who chose a daily summary has their email held for it, except the few that cannot wait.
+  const [recipient] = await tx.select({ mode: schema.people.notifyMode }).from(schema.people).where(eq(schema.people.id, n.recipientId));
+  const digest = recipient?.mode === "digest" && !ALWAYS_IMMEDIATE.includes(n.templateKey);
   for (const channel of n.channels ?? ["email"]) {
     await tx.insert(schema.notifications).values({
       firmId: n.firmId, recipientId: n.recipientId, templateKey: n.templateKey, channel, payload: n.payload,
-      sendAfter: n.sendAfter ?? new Date(), dedupeKey: `${n.dedupeKey}:${channel}`,
+      sendAfter: n.sendAfter ?? new Date(), dedupeKey: `${n.dedupeKey}:${channel}`, digest: digest && channel === "email",
     }).onConflictDoNothing();
   }
 }
+
+/** Sent at once even to someone on a daily summary: the invitation to sign in for the first time. */
+const ALWAYS_IMMEDIATE = ["onboarding.invite"];
+export const NOTIFY_MODES = ["immediate", "digest"] as const;
 
 /** Cancel queued notifications whose dedupe key starts with prefix (e.g. reminders for a cancelled request). */
 export async function cancelQueued(tx: Tx, prefix: string) {
@@ -34,10 +41,10 @@ export async function cancelQueued(tx: Tx, prefix: string) {
 
 /** Built-in templates; firms override via notification_templates (R1 S2). */
 const TEMPLATES: Record<string, (p: Record<string, any>) => { subject: string; text: string }> = {
-  "leave.submitted": p => ({ subject: `Leave request from ${p.requester}`, text: `${p.requester} has requested ${p.type} leave from ${p.start} to ${p.end}.\n\nReview it in the People portal: ${p.link}` }),
+  "leave.submitted": p => ({ subject: `Leave request from ${p.requester}`, text: `${p.requester} has requested ${p.type} leave from ${p.start} to ${p.end}.\n\nReview it in the People portal: ${p.link}${decisionLinks(p)}` }),
   "document.rejected": p => ({ subject: "Please upload your document again", text: `HR could not accept ${p.file}.\n\nReason: ${p.reason}\n\nUpload a new copy in the People portal.` }),
   "ack.issued": p => ({ subject: `${p.title} — please read and acknowledge`, text: `${p.firm} has issued your ${p.title}. Please read it and acknowledge receipt in the People portal.` }),
-  "leave.reminder": p => ({ subject: `Reminder: leave request from ${p.requester} is waiting`, text: `${p.requester}'s ${p.type} leave from ${p.start} to ${p.end} has been waiting for your decision for 3 working days.\n\n${p.link}` }),
+  "leave.reminder": p => ({ subject: `Reminder: leave request from ${p.requester} is waiting`, text: `${p.requester}'s ${p.type} leave from ${p.start} to ${p.end} has been waiting for your decision for 3 working days.\n\n${p.link}${decisionLinks(p)}` }),
   "leave.escalated": p => ({ subject: `Leave request waiting 5 working days: ${p.requester}`, text: `${p.requester}'s ${p.type} leave from ${p.start} to ${p.end} has not been decided after 5 working days. It is still with ${p.approver}. Nothing is approved automatically.\n\n${p.link}` }),
   "leave.cancelled": p => ({ subject: `Leave cancelled: ${p.requester}`, text: `${p.requester}'s ${p.type} leave from ${p.start} to ${p.end} has been cancelled.` }),
   "leave.approved.cover": p => ({ subject: `You are covering for ${p.requester}`, text: `${p.requester}'s ${p.type} leave from ${p.start} to ${p.end} was approved. You agreed to cover their matters; they will confirm the handover before they go.\n\n${p.link}` }),
@@ -61,6 +68,11 @@ const TEMPLATES: Record<string, (p: Record<string, any>) => { subject: string; t
   "credential.expiring": p => ({ subject: `${p.what} ${p.lapsed ? "has lapsed" : "expires soon"}: ${p.person}`, text: `${p.person}'s ${p.what} ${p.lapsed ? "lapsed on" : "expires on"} ${p.when}. Upload the renewed certificate in the People portal.` }),
 };
 
+/** R2: the approver can decide from the email. Each link opens a confirmation page; nothing happens until they confirm there. */
+function decisionLinks(p: Record<string, unknown>) {
+  return p.approveLink && p.declineLink ? `\n\nOr decide without signing in (links valid for 7 days):\nApprove: ${p.approveLink}\nDecline: ${p.declineLink}` : "";
+}
+
 export function render(templateKey: string, payload: Record<string, unknown>) {
   const t = TEMPLATES[templateKey];
   if (!t) throw new Error(`No template ${templateKey}`);
@@ -82,7 +94,7 @@ export async function dispatchDue(firm: Firm, limit = 100) {
   for (let batch = 0; batch < 20; batch++) {
     const due = await withFirm(firm.id, async tx => {
       const ids = (await tx.select({ id: schema.notifications.id }).from(schema.notifications)
-        .where(and(eq(schema.notifications.status, "queued"), eq(schema.notifications.channel, "email"), lte(schema.notifications.sendAfter, sql`now()`)))
+        .where(and(eq(schema.notifications.status, "queued"), eq(schema.notifications.channel, "email"), eq(schema.notifications.digest, false), lte(schema.notifications.sendAfter, sql`now()`)))
         .orderBy(schema.notifications.sendAfter).limit(limit).for("update", { skipLocked: true })).map(r => r.id);
       if (!ids.length) return [];
       await tx.update(schema.notifications).set({ sendAfter: sql`now() + interval '10 minutes'`, attempts: sql`${schema.notifications.attempts} + 1` }).where(inArray(schema.notifications.id, ids));
@@ -105,6 +117,45 @@ export async function dispatchDue(firm: Firm, limit = 100) {
       }
     }
     if (due.length < limit) break;
+  }
+  return stats;
+}
+
+/**
+ * R1: the daily summary. For each person on "digest", everything held and now due goes out as one email, oldest first.
+ * Rows are claimed under a lock like single sends, a failed summary is retried on the next run, and mail for someone
+ * whose access has ended is cancelled.
+ */
+export async function dispatchDigests(firm: Firm) {
+  const stats = { summaries: 0, items: 0, failed: 0, cancelled: 0 };
+  const due = await withFirm(firm.id, async tx => {
+    const ids = (await tx.select({ id: schema.notifications.id }).from(schema.notifications)
+      .where(and(eq(schema.notifications.status, "queued"), eq(schema.notifications.channel, "email"), eq(schema.notifications.digest, true), lte(schema.notifications.sendAfter, sql`now()`)))
+      .orderBy(schema.notifications.createdAt).limit(2000).for("update", { skipLocked: true })).map(r => r.id);
+    if (!ids.length) return [];
+    await tx.update(schema.notifications).set({ sendAfter: sql`now() + interval '10 minutes'`, attempts: sql`${schema.notifications.attempts} + 1` }).where(inArray(schema.notifications.id, ids));
+    return tx.select({ n: schema.notifications, email: schema.people.workEmail, firstName: schema.people.firstName, gone: schema.people.deactivatedAt, personStatus: schema.people.status })
+      .from(schema.notifications).innerJoin(schema.people, eq(schema.people.id, schema.notifications.recipientId)).where(inArray(schema.notifications.id, ids)).orderBy(schema.notifications.createdAt);
+  });
+  for (const recipientId of [...new Set(due.map(d => d.n.recipientId))]) {
+    const mine = due.filter(d => d.n.recipientId === recipientId), ids = mine.map(d => d.n.id);
+    const set = (v: Record<string, unknown>, only = ids) => withFirm(firm.id, tx => tx.update(schema.notifications).set(v).where(inArray(schema.notifications.id, only)));
+    if (mine[0].gone || mine[0].personStatus !== "active") { await set({ status: "cancelled", error: "Recipient no longer has access" }); stats.cancelled += ids.length; continue; }
+    try {
+      const parts = mine.map(d => render(d.n.templateKey, d.n.payload as Record<string, unknown>));
+      const text = `Hello ${mine[0].firstName},\n\nHere is your People Portal summary: ${parts.length} update${parts.length === 1 ? "" : "s"}.\n\n`
+        + parts.map((p, i) => `${i + 1}. ${p.subject}\n${p.text}`).join("\n\n----------\n\n")
+        + "\n\nYou receive one summary a day because of your notification setting. You can change it under My profile.";
+      const r = await sendMail(firm, { to: mine[0].email, subject: `People Portal: ${parts.length} update${parts.length === 1 ? "" : "s"}`, text });
+      await set({ status: "sent", sentAt: new Date(), providerMessageId: r.providerMessageId, error: null });
+      stats.summaries++; stats.items += ids.length;
+    } catch (e: any) {
+      const error = String(e?.message ?? e).slice(0, 500);
+      const spent = mine.filter(d => d.n.attempts >= MAX_ATTEMPTS).map(d => d.n.id), rest = ids.filter(i => !spent.includes(i));
+      if (spent.length) await set({ status: "failed", error }, spent);
+      if (rest.length) await set({ error, sendAfter: sql`now() + interval '2 hours'` }, rest);
+      stats.failed++;
+    }
   }
   return stats;
 }

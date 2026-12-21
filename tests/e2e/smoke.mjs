@@ -270,6 +270,10 @@ try {
   await hr.locator(".listrow:has-text('grievance') button:has-text('Open')").click();
   check("case shows its next review date", await hr.isVisible("text=next review"));
 
+  // R2: an email decision link that is not genuine shows a plain explanation, without sign-in and without an error page.
+  const forged = await fetch(`${BASE.replace("demo.localhost", "localhost")}/a/not-a-real-token`);
+  check("a forged email decision link is explained, not acted on", forged.status === 200 && /can no longer be used/.test(await forged.text()), String(forged.status));
+
   // Hardening: writes from another site are refused, and a malformed id is "not found" rather than a server error.
   // Sent from Node with the signed-in session's cookie (localhost resolves to the same demo firm in development).
   const cookie = (await hr.context().cookies()).map(c => `${c.name}=${c.value}`).join("; ");
