@@ -1,11 +1,16 @@
 // Leave commands against a real database: ledger writes, reservations, reversal, cover step, certificate, jobs (doc 04, doc 05 §1).
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import crypto from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { closeDb, platformDb, schema, withFirm } from "@/lib/db";
 import { ownerDb, provisionFirm, seedNationalHolidays } from "@/db/seed/provision";
 import type { Ctx } from "@/modules/identity/actor";
 import { accrueAll, balancesFor, cycleEndAll, decideLeave, listLeave, previewLeave, requestLeave, todayIn } from "@/modules/leave";
+
+// The scenarios use fixed calendar dates (December 2026 leave, the January 2027 cycle end), so the clock is fixed too:
+// without this the notice-period rule starts refusing them once those dates are in the past. Only Date is faked.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date("2026-11-03T08:00:00+02:00"));
 
 let firmId = "";
 const ids: Record<string, string> = {};
@@ -44,7 +49,7 @@ beforeAll(async () => {
   });
   await end();
 });
-afterAll(() => closeDb());
+afterAll(async () => { await closeDb(); vi.useRealTimers(); });
 
 describe("annual leave through the ledger", () => {
   let reqId = "";
