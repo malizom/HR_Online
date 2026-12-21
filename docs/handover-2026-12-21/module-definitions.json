@@ -1,0 +1,801 @@
+[
+  {
+    "id": "contacts",
+    "title": "Personal & emergency contacts",
+    "description": "Keep your contact details and emergency contact current. Visible to you and HR.",
+    "staffCreate": true,
+    "statuses": [
+      "Current",
+      "Archived"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "phone",
+        "label": "Your contact number",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "address",
+        "label": "Residential address",
+        "type": "text",
+        "required": false
+      },
+      {
+        "key": "emergencyName",
+        "label": "Emergency contact name",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "relationship",
+        "label": "Relationship",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "emergencyPhone",
+        "label": "Emergency contact number",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "employment",
+    "title": "Employment history",
+    "description": "Record promotions, transfers and changes to employment terms.",
+    "statuses": [
+      "Recorded",
+      "Archived"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "change",
+        "label": "Change type",
+        "type": "select",
+        "options": [
+          "Appointment",
+          "Promotion",
+          "Transfer",
+          "Contract amendment",
+          "Reporting line"
+        ],
+        "required": true
+      },
+      {
+        "key": "effective",
+        "label": "Effective date",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "jobTitle",
+        "label": "Job title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "department",
+        "label": "Department",
+        "type": "text",
+        "required": false
+      },
+      {
+        "key": "manager",
+        "label": "Reporting manager",
+        "type": "person"
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "attendance",
+    "title": "Attendance & working arrangements",
+    "description": "Record attendance and request remote work or overtime.",
+    "staffCreate": true,
+    "statuses": [
+      "Pending",
+      "Approved",
+      "Declined",
+      "Cancelled"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "arrangement",
+        "label": "Arrangement",
+        "type": "select",
+        "options": [
+          "Office attendance",
+          "Remote work",
+          "Court duty",
+          "Overtime"
+        ],
+        "required": true
+      },
+      {
+        "key": "date",
+        "label": "Date",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "hours",
+        "label": "Hours",
+        "type": "number",
+        "required": true
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "credentials",
+    "title": "Professional credentials",
+    "description": "Track registrations, certificates and renewal dates. Due dates appear in your workspace.",
+    "staffCreate": true,
+    "statuses": [
+      "Submitted",
+      "Verified",
+      "Needs update",
+      "Archived"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "credential",
+        "label": "Credential",
+        "type": "select",
+        "options": [
+          "LPC registration",
+          "Practising certificate",
+          "Qualification",
+          "Other"
+        ],
+        "required": true
+      },
+      {
+        "key": "reference",
+        "label": "Registration / certificate reference",
+        "type": "text",
+        "required": false
+      },
+      {
+        "key": "issued",
+        "label": "Issue date",
+        "type": "date",
+        "required": false
+      },
+      {
+        "key": "due",
+        "label": "Renewal / expiry date",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "policies",
+    "title": "Contracts & policies",
+    "description": "Assign contracts, amendments and policy documents for staff acknowledgement.",
+    "statuses": [
+      "Issued",
+      "Acknowledged",
+      "Archived"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "category",
+        "label": "Document type",
+        "type": "select",
+        "options": [
+          "Employment contract",
+          "Contract amendment",
+          "Confidentiality agreement",
+          "Firm policy"
+        ],
+        "required": true
+      },
+      {
+        "key": "version",
+        "label": "Version",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "due",
+        "label": "Acknowledgement due",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "performance",
+    "title": "Probation & performance",
+    "description": "Schedule reviews, record agreed goals and support development.",
+    "statuses": [
+      "Scheduled",
+      "In progress",
+      "Completed",
+      "Archived"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "reviewType",
+        "label": "Review type",
+        "type": "select",
+        "options": [
+          "Probation",
+          "Performance review",
+          "Development plan",
+          "Goal check-in"
+        ],
+        "required": true
+      },
+      {
+        "key": "due",
+        "label": "Review date",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "manager",
+        "label": "Review manager",
+        "type": "person"
+      },
+      {
+        "key": "goals",
+        "label": "Agreed goals",
+        "type": "textarea",
+        "required": true
+      },
+      {
+        "key": "feedback",
+        "label": "Review feedback",
+        "type": "textarea"
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "training",
+    "title": "Training & development",
+    "description": "Request courses and maintain induction and professional development records.",
+    "staffCreate": true,
+    "statuses": [
+      "Requested",
+      "Approved",
+      "Declined",
+      "Completed",
+      "Cancelled"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "category",
+        "label": "Training type",
+        "type": "select",
+        "options": [
+          "Induction",
+          "Professional development",
+          "Internal training",
+          "External course"
+        ],
+        "required": true
+      },
+      {
+        "key": "provider",
+        "label": "Provider",
+        "type": "text",
+        "required": false
+      },
+      {
+        "key": "due",
+        "label": "Training / completion date",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "hours",
+        "label": "Learning hours",
+        "type": "number"
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "assets",
+    "title": "Equipment & access",
+    "description": "Track allocated equipment, account access and returns.",
+    "statuses": [
+      "Allocated",
+      "Return due",
+      "Returned",
+      "Archived"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "assetType",
+        "label": "Type",
+        "type": "select",
+        "options": [
+          "Laptop",
+          "Phone",
+          "Access card",
+          "Software account",
+          "Other"
+        ],
+        "required": true
+      },
+      {
+        "key": "reference",
+        "label": "Asset / account reference",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "issued",
+        "label": "Allocation date",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "due",
+        "label": "Return / review date",
+        "type": "date",
+        "required": false
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "expenses",
+    "title": "Expenses",
+    "description": "Submit expense claims with receipts for independent HR approval.",
+    "staffCreate": true,
+    "statuses": [
+      "Submitted",
+      "Approved",
+      "Declined",
+      "Paid",
+      "Cancelled"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "category",
+        "label": "Expense category",
+        "type": "select",
+        "options": [
+          "Travel",
+          "Accommodation",
+          "Training",
+          "Office supplies",
+          "Other"
+        ],
+        "required": true
+      },
+      {
+        "key": "date",
+        "label": "Expense date",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "amount",
+        "label": "Amount (ZAR)",
+        "type": "number",
+        "required": true
+      },
+      {
+        "key": "reference",
+        "label": "Receipt / invoice reference",
+        "type": "text",
+        "required": false
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "payroll",
+    "title": "Payroll inputs",
+    "description": "Prepare reviewed payroll changes and supporting records. This does not run payroll or make payments.",
+    "adminOnly": true,
+    "statuses": [
+      "Draft",
+      "Approved",
+      "Exported",
+      "Archived"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "change",
+        "label": "Input type",
+        "type": "select",
+        "options": [
+          "Overtime",
+          "Allowance",
+          "Deduction",
+          "Salary change",
+          "Unpaid leave adjustment"
+        ],
+        "required": true
+      },
+      {
+        "key": "effective",
+        "label": "Effective date",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "amount",
+        "label": "Amount (ZAR)",
+        "type": "number",
+        "required": true
+      },
+      {
+        "key": "reference",
+        "label": "Payroll period / reference",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "cases",
+    "title": "Confidential HR cases",
+    "description": "Restricted to the HR creator and an explicitly assigned HR handler.",
+    "adminOnly": true,
+    "statuses": [
+      "Open",
+      "In progress",
+      "Closed"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "caseType",
+        "label": "Case type",
+        "type": "select",
+        "options": [
+          "Grievance",
+          "Disciplinary matter",
+          "HR support"
+        ],
+        "required": true
+      },
+      {
+        "key": "handler",
+        "label": "Assigned HR handler",
+        "type": "person",
+        "required": true
+      },
+      {
+        "key": "due",
+        "label": "Next review date",
+        "type": "date",
+        "required": false
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "requests",
+    "title": "Staff requests",
+    "description": "Request employment letters, HR assistance or updates to your staff record.",
+    "staffCreate": true,
+    "statuses": [
+      "Open",
+      "In progress",
+      "Resolved",
+      "Cancelled"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "requestType",
+        "label": "Request type",
+        "type": "select",
+        "options": [
+          "Employment letter",
+          "HR query",
+          "Record update",
+          "Other"
+        ],
+        "required": true
+      },
+      {
+        "key": "due",
+        "label": "Requested by",
+        "type": "date",
+        "required": false
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "announcements",
+    "title": "Announcements",
+    "description": "Publish internal updates and important reminders for staff.",
+    "statuses": [
+      "Published",
+      "Archived"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "message",
+        "label": "Announcement",
+        "type": "textarea",
+        "required": true
+      },
+      {
+        "key": "due",
+        "label": "Relevant date",
+        "type": "date",
+        "required": false
+      }
+    ]
+  },
+  {
+    "id": "handovers",
+    "title": "Matter handovers",
+    "description": "Assign a covering colleague and record deadlines before leave. Only participants and HR see matter details.",
+    "staffCreate": true,
+    "statuses": [
+      "Awaiting acceptance",
+      "Accepted",
+      "Completed",
+      "Cancelled"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "reference",
+        "label": "Internal matter reference",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "cover",
+        "label": "Covering colleague",
+        "type": "person",
+        "required": true
+      },
+      {
+        "key": "from",
+        "label": "Coverage from",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "to",
+        "label": "Coverage until",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "due",
+        "label": "Next court date / deadline",
+        "type": "date",
+        "required": false
+      },
+      {
+        "key": "instructions",
+        "label": "Handover instructions",
+        "type": "textarea",
+        "required": true
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  },
+  {
+    "id": "offboarding",
+    "title": "Offboarding",
+    "description": "Manage notice periods, handovers, equipment returns, access closure and exit interviews.",
+    "statuses": [
+      "In progress",
+      "Completed",
+      "Cancelled"
+    ],
+    "fields": [
+      {
+        "key": "title",
+        "label": "Record title",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "notice",
+        "label": "Notice received",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "due",
+        "label": "Last working day",
+        "type": "date",
+        "required": true
+      },
+      {
+        "key": "handover",
+        "label": "Matter handover",
+        "type": "select",
+        "options": [
+          "Pending",
+          "Done"
+        ],
+        "required": true
+      },
+      {
+        "key": "equipment",
+        "label": "Equipment returned",
+        "type": "select",
+        "options": [
+          "Pending",
+          "Done"
+        ],
+        "required": true
+      },
+      {
+        "key": "access",
+        "label": "Accounts and access closed",
+        "type": "select",
+        "options": [
+          "Pending",
+          "Done"
+        ],
+        "required": true
+      },
+      {
+        "key": "interview",
+        "label": "Exit interview",
+        "type": "select",
+        "options": [
+          "Pending",
+          "Done",
+          "Not applicable"
+        ],
+        "required": true
+      },
+      {
+        "key": "notes",
+        "label": "Notes",
+        "type": "textarea"
+      }
+    ]
+  }
+]
