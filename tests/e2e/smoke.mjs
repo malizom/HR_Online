@@ -8,7 +8,8 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
 const browser = await chromium.launch();
 
 // Dates relative to today so the suite never ages: a Monday N weeks ahead.
-const today = new Date(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date()) + "T00:00:00Z");
+// PORTAL_TODAY (set in CI) fixes "today" for the server, the seed and this suite alike.
+const today = new Date((process.env.PORTAL_TODAY || new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date())) + "T00:00:00Z");
 const monday = n => { const d = new Date(today); d.setUTCDate(d.getUTCDate() + 7 * n - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
 const plus = (s, n) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
@@ -268,6 +269,15 @@ try {
   await nav(hr, "HR cases");
   await hr.locator(".listrow:has-text('grievance') button:has-text('Open')").click();
   check("case shows its next review date", await hr.isVisible("text=next review"));
+
+  // Hardening: writes from another site are refused, and a malformed id is "not found" rather than a server error.
+  // Sent from Node with the signed-in session's cookie (localhost resolves to the same demo firm in development).
+  const cookie = (await hr.context().cookies()).map(c => `${c.name}=${c.value}`).join("; ");
+  const direct = BASE.replace("demo.localhost", "localhost");
+  const foreign = await fetch(`${direct}/api/hr`, { method: "POST", headers: { cookie, origin: "https://elsewhere.example", "content-type": "application/json" },
+    body: JSON.stringify({ action: "contact", name: "x", relationship: "x", phone: "1" }) });
+  check("a write from another site's origin is refused", foreign.status === 403, String(foreign.status));
+  check("a malformed document id is not found, not a server error", (await fetch(`${direct}/api/hr?file=not-a-uuid`, { headers: { cookie } })).status === 404);
 
   // U8 — calendar viewer sees availability only.
   const vw = await as("naledi.reception@demo.test");

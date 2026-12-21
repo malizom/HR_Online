@@ -12,19 +12,27 @@ export async function listCategories(tx: Tx) {
 
 export async function uploadDocument(ctx: Ctx, file: File, categoryCode: string) {
   if (ctx.person.role === "viewer") throw new UserError("Calendar viewers cannot make changes.", 403);
+  // Validate the category before anything is stored, so a refused upload leaves no file behind.
+  await withFirm(ctx.firm.id, async tx => {
+    const [cat] = await tx.select().from(schema.documentCategories).where(eq(schema.documentCategories.code, categoryCode));
+    if (!cat) throw new UserError("Unknown document category.");
+    if (cat.appliesWhen === "admitted" && !ctx.person.isAdmittedAttorney) throw new UserError(`${cat.label} applies to admitted attorneys only.`);
+    if (!cat.acceptedMime.includes(file.type)) throw new UserError("That file type is not accepted for this document.");
+  });
   const stored = await putDocument(ctx.firm.id, ctx.person.id, file);
   return withFirm(ctx.firm.id, async tx => {
     const [cat] = await tx.select().from(schema.documentCategories).where(eq(schema.documentCategories.code, categoryCode));
     if (!cat) throw new UserError("Unknown document category.");
-    if (cat.appliesWhen === "admitted" && !ctx.person.isAdmittedAttorney) throw new UserError(`${cat.label} applies to admitted attorneys only.`);
-    if (!cat.acceptedMime.includes(stored.mime)) throw new UserError("That file type is not accepted for this document.");
     const [doc] = await tx.insert(schema.documents).values({
       firmId: ctx.firm.id, personId: ctx.person.id, categoryId: cat.id, fileName: file.name.slice(0, 200),
       mime: stored.mime, sizeBytes: stored.size, blobPath: stored.blobPath, sha256: stored.sha256, createdBy: ctx.person.id,
     }).returning();
-    // A new upload supersedes earlier non-verified uploads in the same category.
+    // Onboarding categories hold one current document each: a new upload replaces whatever was there, verified or not,
+    // so HR always reviews the newest copy. Other categories (receipts, certificates, contracts) keep every upload;
+    // there, only a rejected upload is replaced.
     await tx.update(schema.documents).set({ status: "superseded", supersededById: doc.id, updatedAt: new Date() }).where(and(
-      eq(schema.documents.personId, ctx.person.id), eq(schema.documents.categoryId, cat.id), ne(schema.documents.id, doc.id), eq(schema.documents.status, "rejected")));
+      eq(schema.documents.personId, ctx.person.id), eq(schema.documents.categoryId, cat.id), ne(schema.documents.id, doc.id),
+      cat.isRequired ? ne(schema.documents.status, "superseded") : eq(schema.documents.status, "rejected")));
     await audit(tx, ctx.actor, "document.upload", "document", doc.id, { category: cat.code });
     return doc;
   });
@@ -62,4 +70,14 @@ export async function listDocuments(tx: Tx, scope: { all: boolean; personId: str
     .where(scope.all ? ne(schema.documents.status, "superseded") : and(eq(schema.documents.personId, scope.personId), ne(schema.documents.status, "superseded")))
     .orderBy(desc(schema.documents.createdAt));
   return q;
+}
+
+/**
+ * Where a person stands on the documents every staff member must submit (CV, ID, proof of banking, qualifications, and
+ * LPC registration for admitted attorneys). One current document per category; "missing" when none has been uploaded.
+ */
+export async function requiredDocuments(tx: Tx, person: { id: string; isAdmittedAttorney: boolean }) {
+  const cats = (await listCategories(tx)).filter(c => c.isRequired && (c.appliesWhen !== "admitted" || person.isAdmittedAttorney));
+  const docs = await tx.select().from(schema.documents).where(and(eq(schema.documents.personId, person.id), ne(schema.documents.status, "superseded"))).orderBy(desc(schema.documents.createdAt));
+  return cats.map(c => ({ code: c.code, label: c.label, status: (docs.find(d => d.categoryId === c.id)?.status ?? "missing") as "missing" | "pending" | "verified" | "rejected" }));
 }
