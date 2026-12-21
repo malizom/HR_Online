@@ -163,7 +163,7 @@ export function DocumentReview({ data, post, busy }: { data: HrData; post: Post;
       {pending.length === 0 && <div className="empty"><FolderCheck size={35} /><h3>No documents awaiting review</h3><p>Staff uploads will appear here.</p></div>}
       {[...pending, ...docs.filter(d => d.status !== "Pending")].map(d => (
         <div className="listrow" key={d.id}>
-          <div className="grow"><b>{d.category} · {data.people.find(p => p.owner === d.owner)?.name || d.owner}</b><p><a href={"/api/hr?file=" + d.id}>{d.name}</a></p>{d.reason && <small>Rejected: {d.reason}</small>}</div>
+          <div className="grow"><b>{d.category} · {data.people.find(p => p.owner === d.owner)?.name || d.owner}</b><p><a href={"/api/hr?file=" + d.id}>{d.name}</a></p>{d.reason && <small>Rejected: {d.reason}</small>}{d.replacement && <small>Replaces an earlier copy. This person is already onboarded and stays so while you review.</small>}</div>
           <Badge s={d.status} />
           {d.status === "Pending" && (<>
             <button disabled={busy} onClick={() => post({ action: "document", id: d.id, status: "Verified" })}>Verify</button>

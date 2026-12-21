@@ -121,7 +121,9 @@ async function state(ctx: Ctx) {
       // Directory-level names for the cover picker and delegation (class P only; doc 08 §2).
       colleagues: isViewer ? [] : allPeople.filter(r => r.p.id !== ctx.person.id && r.p.onboardingStatus === "complete" && r.p.employmentStatus === "active")
         .map(r => ({ id: r.p.id, name: displayName(r.p), department: r.dept ?? "", isFeeEarner: r.p.isFeeEarner, title: r.p.jobTitle ?? "" })),
-      documents: docRows.map(({ d, code }) => ({ id: d.id, owner: d.personId, category: code, name: d.fileName, status: DOC_LABEL[d.status], reason: d.rejectionReason ?? "" })),
+      // "replacement": a new copy of a required document from someone already onboarded; they stay onboarded while HR reviews it.
+      documents: docRows.map(({ d, code, required }) => ({ id: d.id, owner: d.personId, category: code, name: d.fileName, status: DOC_LABEL[d.status], reason: d.rejectionReason ?? "",
+        replacement: d.status === "pending" && required && allPeople.find(r => r.p.id === d.personId)?.p.onboardingStatus === "complete" })),
       // Non-admins involved in an offboarding (the leaver, their manager, a colleague receiving a handover) also see it.
       nav: ((n: string[]) => (offboardings.length && !n.includes("Offboarding") ? [...n.slice(0, n.indexOf("Performance") + 1), "Offboarding", ...n.slice(n.indexOf("Performance") + 1)] : n))(
         navFor({ ...who, onboardingComplete: ctx.person.onboardingStatus === "complete" })),
@@ -156,7 +158,7 @@ export async function POST(req: Request) {
       const file = fd.get("file");
       if (!(file instanceof File)) throw new UserError("No file received.");
       const leaveId = fd.get("leaveRequestId");
-      const doc = await uploadDocument(ctx, file, leaveId ? "MEDCERT" : String(fd.get("category") || ""));
+      const doc = await uploadDocument(ctx, file, leaveId ? "MEDCERT" : String(fd.get("category") || ""), portalUrl(req));
       if (leaveId) await attachCertificate(ctx, String(leaveId), doc.id);
       return NextResponse.json({ ok: true, id: doc.id });
     }

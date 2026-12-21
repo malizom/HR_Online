@@ -1,6 +1,8 @@
 // Staff documents: upload, HR review, download (doc 02 §4). Downloads and S-class reads are access-logged.
-import { enqueue } from "../notifications";
-import { and, asc, desc, eq, ne } from "drizzle-orm";
+import { cancelQueued, enqueue } from "../notifications";
+import { todayIn, workingDaysAfter } from "../leave";
+import { displayName } from "../people";
+import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { getBytes, putDocument, UserError } from "@/lib/storage";
 import { audit, logAccess } from "../audit";
@@ -10,7 +12,7 @@ export async function listCategories(tx: Tx) {
   return tx.select().from(schema.documentCategories).orderBy(asc(schema.documentCategories.sort));
 }
 
-export async function uploadDocument(ctx: Ctx, file: File, categoryCode: string) {
+export async function uploadDocument(ctx: Ctx, file: File, categoryCode: string, portalUrl = "") {
   if (ctx.person.role === "viewer") throw new UserError("Calendar viewers cannot make changes.", 403);
   // Validate the category before anything is stored, so a refused upload leaves no file behind.
   await withFirm(ctx.firm.id, async tx => {
@@ -30,9 +32,23 @@ export async function uploadDocument(ctx: Ctx, file: File, categoryCode: string)
     // Onboarding categories hold one current document each: a new upload replaces whatever was there, verified or not,
     // so HR always reviews the newest copy. Other categories (receipts, certificates, contracts) keep every upload;
     // there, only a rejected upload is replaced.
-    await tx.update(schema.documents).set({ status: "superseded", supersededById: doc.id, updatedAt: new Date() }).where(and(
+    const replaced = await tx.update(schema.documents).set({ status: "superseded", supersededById: doc.id, updatedAt: new Date() }).where(and(
       eq(schema.documents.personId, ctx.person.id), eq(schema.documents.categoryId, cat.id), ne(schema.documents.id, doc.id),
-      cat.isRequired ? ne(schema.documents.status, "superseded") : eq(schema.documents.status, "rejected")));
+      cat.isRequired ? ne(schema.documents.status, "superseded") : eq(schema.documents.status, "rejected"))).returning({ id: schema.documents.id });
+    for (const r of replaced) await cancelQueued(tx, `doc-review:${r.id}:`);
+    // After onboarding, replacing a required document does not reopen onboarding (the person keeps their access and
+    // can still request leave). Instead HR is told at once and reminded at 3 and 5 working days until they decide.
+    if (cat.isRequired && ctx.person.onboardingStatus === "complete") {
+      const admins = await tx.select({ id: schema.people.id }).from(schema.people)
+        .where(and(eq(schema.people.role, "admin"), eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt), ne(schema.people.id, ctx.person.id)));
+      const today = todayIn(ctx.firm.timezone);
+      const payload = { person: displayName(ctx.person), category: cat.label, file: doc.fileName, link: portalUrl };
+      for (const a of admins) {
+        await enqueue(tx, { firmId: ctx.firm.id, recipientId: a.id, templateKey: "document.replaced", payload, dedupeKey: `doc-replaced:${doc.id}:${a.id}` });
+        for (const days of [3, 5]) await enqueue(tx, { firmId: ctx.firm.id, recipientId: a.id, templateKey: "document.review_reminder", payload: { ...payload, days },
+          dedupeKey: `doc-review:${doc.id}:${days}:${a.id}`, sendAfter: await workingDaysAfter(tx, today, days) });
+      }
+    }
     await audit(tx, ctx.actor, "document.upload", "document", doc.id, { category: cat.code });
     return doc;
   });
@@ -48,6 +64,7 @@ export async function reviewDocument(ctx: Ctx, documentId: string, status: "veri
     await tx.update(schema.documents).set({ status, reviewedBy: ctx.person.id, reviewedAt: new Date(), rejectionReason: status === "rejected" ? (reason ?? null) : null, updatedAt: new Date() })
       .where(eq(schema.documents.id, d.id));
     await audit(tx, ctx.actor, `document.${status}`, "document", d.id);
+    await cancelQueued(tx, `doc-review:${d.id}:`);
     if (status === "rejected") await enqueue(tx, { firmId: ctx.firm.id, recipientId: d.personId, templateKey: "document.rejected",
       payload: { file: d.fileName, reason }, dedupeKey: `doc-rejected:${d.id}` });
   });
@@ -73,7 +90,7 @@ async function isReceiptForApprover(tx: Tx, documentId: string, personId: string
 }
 
 export async function listDocuments(tx: Tx, scope: { all: boolean; personId: string }) {
-  const q = tx.select({ d: schema.documents, code: schema.documentCategories.code }).from(schema.documents)
+  const q = tx.select({ d: schema.documents, code: schema.documentCategories.code, required: schema.documentCategories.isRequired }).from(schema.documents)
     .innerJoin(schema.documentCategories, eq(schema.documentCategories.id, schema.documents.categoryId))
     .where(scope.all ? ne(schema.documents.status, "superseded") : and(eq(schema.documents.personId, scope.personId), ne(schema.documents.status, "superseded")))
     .orderBy(desc(schema.documents.createdAt));
