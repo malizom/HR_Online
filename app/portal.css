@@ -102,3 +102,6 @@ table.roster{border-collapse:separate;border-spacing:3px;background:none}table.r
 table.roster td.cell.notstarted{background:#f1f2f4;color:#7a8884}
 label.check{display:flex;flex-direction:row;align-items:flex-start;gap:8px;margin:10px 0;font-weight:400}label.check input{width:auto;margin-top:3px}
 .gsearch input[type=search]{border:0;box-shadow:none;background:none;padding:8px 0;border-radius:0}.gsearch input[type=search]:focus{border:0;box-shadow:none;outline:0}
+
+/* L4: process steps on an incapacity or performance case */
+ul.steps{list-style:none;margin:8px 0 16px;padding:0;display:grid;gap:8px}ul.steps li{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;padding:10px 12px;border:1px solid #dfe5e2;border-radius:8px}ul.steps li.done{background:#eef4f1}ul.steps li>div{flex:1;min-width:240px}ul.steps li form.inline{flex:1;min-width:260px}

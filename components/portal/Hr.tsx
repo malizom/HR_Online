@@ -771,6 +771,19 @@ export function Cases({ data, post, busy }: { data: HrData; post: Post; busy: bo
         <div className="sectiontitle"><h2>{c.caseNo} — {c.person}</h2><span>{c.kind}</span></div>
         <p>{c.summary}</p>
         <p className="muted-inline">Officers: {c.officers.join(", ")}{c.nextReviewDate ? ` · next review ${longDate(c.nextReviewDate)}` : ""}</p>
+        {c.steps?.length > 0 && (
+          <section aria-label="Process steps">
+            <h3>Process steps <small>{c.steps.filter((s: any) => s.done).length} of {c.steps.length} done</small></h3>
+            <p className="muted">The stages of a fair process under the Code of Good Practice: Dismissal. Work through each before any decision, and note what was done. They are prompts, not legal advice.</p>
+            <ul className="steps">{c.steps.map((s: any) => (
+              <li key={s.key} className={s.done ? "done" : ""}>
+                <div><b>{s.done ? "✓ " : ""}{s.label}</b>{s.done && <small><br />{s.by}, {when(s.doneAt)}: {s.note}</small>}</div>
+                {c.status === "open" && (s.done
+                  ? <button disabled={busy} onClick={() => cmd({ action: "case", op: "step", id: c.id, stepKey: s.key })}>Reopen</button>
+                  : <form className="inline" onSubmit={e => { const f = form(e); cmd({ action: "case", op: "step", id: c.id, stepKey: s.key, text: f.text }); e.currentTarget.reset(); }}>
+                      <input name="text" required aria-label={`What was done: ${s.label}`} placeholder="What was done, and when" /><button disabled={busy}>Mark done</button></form>)}
+              </li>))}</ul>
+          </section>)}
         <ol className="timeline">{c.notes.map((n: any, i: number) => <li key={i}><small>{when(n.at)}</small><b>{n.by}</b><span>{n.text}</span></li>)}</ol>
         {c.status === "open" && (<>
           <form className="inline" onSubmit={e => { const f = form(e); cmd({ action: "case", op: "note", id: c.id, text: f.text }); e.currentTarget.reset(); }}>
@@ -790,7 +803,11 @@ export function Cases({ data, post, busy }: { data: HrData; post: Post; busy: bo
               <div className="formfooter"><span>Anyone you untick loses access immediately, including you.</span><button disabled={busy}>Save officers</button></div>
             </form>
           </details>
-          <button disabled={busy} onClick={() => cmd({ action: "case", op: "close", id: c.id })}>Close case</button>
+          {c.steps?.some((s: any) => !s.done)
+            ? <form className="inline" onSubmit={e => { const f = form(e); cmd({ action: "case", op: "close", id: c.id, text: f.text }); }}>
+                <input className="grow" name="text" required aria-label="Reason for closing with steps outstanding" placeholder={`${c.steps.filter((s: any) => !s.done).length} step(s) not done — say why the case is being closed now`} />
+                <button disabled={busy}>Close case</button></form>
+            : <button disabled={busy} onClick={() => cmd({ action: "case", op: "close", id: c.id })}>Close case</button>}
         </>)}
       </div>
     )}

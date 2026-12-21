@@ -1,0 +1,1 @@
+ALTER TABLE "hr_cases" ADD COLUMN "steps_json" jsonb DEFAULT '[]'::jsonb NOT NULL;

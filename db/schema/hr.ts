@@ -131,6 +131,8 @@ export const hrCases = pgTable("hr_cases", {
   status: text("status").notNull().default("open"),
   notes: jsonb("notes_json").notNull().default([]),
   nextReviewDate: date("next_review_date", { mode: "string" }), // U5
+  /** L4: the stages of an incapacity or poor-performance process, ticked off by the officers as each is done. */
+  steps: jsonb("steps_json").notNull().default([]),
   ...stamps,
 }, t => [index("hr_cases_firm_idx").on(t.firmId, t.caseNo), firmFk(t)]);
 
