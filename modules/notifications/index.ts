@@ -12,8 +12,13 @@ export interface Enqueue {
   dedupeKey: string; sendAfter?: Date; channels?: ("email" | "in_app")[];
 }
 
+/**
+ * Email is the only channel recorded by default. No screen reads in-portal notifications (what is waiting for a person
+ * is worked out live on Home), so recording them only left rows queued for ever. The channel stays in the schema for
+ * when an inbox is built; a caller can still ask for it explicitly.
+ */
 export async function enqueue(tx: Tx, n: Enqueue) {
-  for (const channel of n.channels ?? ["email", "in_app"]) {
+  for (const channel of n.channels ?? ["email"]) {
     await tx.insert(schema.notifications).values({
       firmId: n.firmId, recipientId: n.recipientId, templateKey: n.templateKey, channel, payload: n.payload,
       sendAfter: n.sendAfter ?? new Date(), dedupeKey: `${n.dedupeKey}:${channel}`,
