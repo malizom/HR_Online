@@ -57,11 +57,19 @@ export async function downloadDocument(ctx: Ctx, documentId: string) {
   const doc = await withFirm(ctx.firm.id, async tx => {
     const [d] = await tx.select().from(schema.documents).where(eq(schema.documents.id, documentId));
     if (!d) throw new UserError("Document not found.", 404);
-    if (d.personId !== ctx.person.id && ctx.person.role !== "admin") throw new UserError("Not allowed.", 403);
+    if (d.personId !== ctx.person.id && ctx.person.role !== "admin" && !(await isReceiptForApprover(tx, d.id, ctx.person.id))) throw new UserError("Not allowed.", 403);
     await logAccess(tx, ctx.actor, "document", d.id, "download");
     return d;
   });
   return { doc, bytes: await getBytes(ctx.firm.id, doc.blobPath) };
+}
+
+/** K1: the person assigned to decide an expense claim may open that claim's receipt, and nothing else of the claimant's. */
+async function isReceiptForApprover(tx: Tx, documentId: string, personId: string) {
+  const rows = await tx.select({ id: schema.hrRequests.id }).from(schema.hrRequests)
+    .innerJoin(schema.workflowInstances, eq(schema.workflowInstances.id, schema.hrRequests.workflowInstanceId))
+    .where(and(eq(schema.hrRequests.receiptDocumentId, documentId), eq(schema.workflowInstances.assigneeId, personId), ne(schema.hrRequests.personId, personId)));
+  return rows.length > 0;
 }
 
 export async function listDocuments(tx: Tx, scope: { all: boolean; personId: string }) {

@@ -89,6 +89,23 @@ describe("expense receipts (U9) and amounts (U10)", () => {
   });
 });
 
+describe("expense receipts are visible to the approver (K1)", () => {
+  it("the assigned approver can open the claim's receipt but no other document of the claimant; colleagues cannot", async () => {
+    const receipt = await makeDoc("staff", "RECEIPT");
+    const idDoc = await makeDoc("staff", "ID");
+    const req = await hr.createRequest(await ctxFor("staff"), { kind: "expense", amount: "80.00", dateFrom: "2026-11-02", details: {} });
+    await hr.attachReceipt(await ctxFor("staff"), req.id, receipt);
+    const { downloadDocument } = await import("@/modules/documents");
+    const allowed = (who: string, doc: string) => withFirm(firmId, async tx => (await tx.select().from(schema.documents).where(eq(schema.documents.id, doc))).length)
+      .then(async () => downloadDocument(await ctxFor(who), doc).then(() => true, e => /Not allowed/.test(String(e.message)) ? false : true));
+    expect(await allowed("director", receipt)).toBe(true);    // the approver (file bytes are absent in this fixture; access is what is tested)
+    expect(await allowed("director", idDoc)).toBe(false);
+    expect(await allowed("other", receipt)).toBe(false);
+    const seen = await withFirm(firmId, async tx => hr.listRequests(tx, await ctxFor("director")));
+    expect(seen.find(r => r.id === req.id)?.receiptId).toBe(receipt);
+  });
+});
+
 describe("training close-out (U3)", () => {
   it("the owner completes an approved request with a certificate, which creates an unverified course record", async () => {
     const req = await hr.createRequest(await ctxFor("staff"), { kind: "training", title: "Drafting course", details: { provider: "LSSA" } });
