@@ -17,7 +17,7 @@ import { addStaff, displayName, listDepartments, listPeople, updateOwnProfile } 
 import { completeOnboarding, submitOnboarding } from "@/modules/onboarding";
 import { downloadDocument, listCategories, listDocuments, reviewDocument, uploadDocument } from "@/modules/documents";
 import { attachCertificate, balancesFor, calendar, confirmHandover, decideLeave, listHolidays, listLeave, listLeaveTypes, previewLeave, requestLeave } from "@/modules/leave";
-import { acknowledge, adminDashboard, auditView, issueParticulars, managerDashboard, myInformation, payrollExport, pendingAcknowledgements, personFile, reports, saveEmergencyContact, setLastWorkingDay, updatePerson } from "@/modules/admin";
+import { acknowledge, adminDashboard, auditView, issueParticulars, managerDashboard, myInformation, payrollExport, pendingAcknowledgements, personFile, reactivatePerson, reports, saveEmergencyContact, setLastWorkingDay, updatePerson } from "@/modules/admin";
 import { addHoliday, applyClosure, changePolicy, createDelegation, listDelegations, previewClosure, revokeDelegation, setRoute, settingsView, updateBranding } from "@/modules/settings";
 import { runImport } from "@/modules/imports";
 import * as hr from "@/modules/hr";
@@ -103,10 +103,12 @@ async function state(ctx: Ctx) {
     const [requests, reviews, assets, policies, announcements, reminders, offboardings] = isViewer ? [[], [], { assets: [], mine: [] }, [], [], [], []] as const : await Promise.all([
       hr.listRequests(tx, ctx), hr.listReviews(tx, ctx), hr.assetRegister(tx, ctx), hr.listPolicies(tx, ctx), hr.listAnnouncements(tx, ctx), hr.reminders(tx, ctx), hr.listOffboardings(tx, ctx),
     ]);
+    const [payrollInputs, agreements] = isViewer ? [[], []] as const : await Promise.all([hr.listPayrollInputs(tx, ctx), hr.listAgreements(tx, ctx, ctx.person.id)]);
     const shape = (p: (typeof peopleRows)[number]["p"], dept: string | null) => ({
       id: p.id, owner: p.id, name: displayName(p), email: p.workEmail, role: p.role,
       status: ONBOARDING_LABEL[p.onboardingStatus], admitted: p.isAdmittedAttorney, phone: p.phone ?? "", title: p.jobTitle ?? "",
       department: dept ?? "", departmentId: p.departmentId, start: p.startDate ?? "", reportsToId: p.reportsToId,
+      employmentStatus: p.employmentStatus, employeeNo: p.employeeNo ?? "", isFeeEarner: p.isFeeEarner, deactivated: !!p.deactivatedAt,
     });
     const meRow = peopleRows.find(r => r.p.id === ctx.person.id);
     return {
@@ -127,6 +129,7 @@ async function state(ctx: Ctx) {
       categories: categories.filter(c => c.isRequired).map(c => ({ code: c.code, label: c.label, description: c.description ?? "", appliesWhen: c.appliesWhen, required: c.isRequired })),
       demo: isDemoFirm(ctx.firm),
       requests, reviews, assets, policies, announcements, reminders, offboardings,
+      payrollInputs, agreements, payrollInputKinds: hr.PAYROLL_INPUT_LABEL, agreementKinds: hr.AGREEMENT_LABEL,
       requestKinds: hr.REQUEST_LABEL, letterTemplates: hr.LETTER_TEMPLATES, credentialKinds: hr.CREDENTIAL_LABEL,
       firm: { name: branding?.brandName ?? ctx.firm.displayName, primary: branding?.primaryColour ?? "#29553d", accent: branding?.accentColour ?? "#6a9872" },
     };
@@ -195,6 +198,13 @@ export async function POST(req: Request) {
       case "offboarding-start": await hr.startOffboarding(ctx, body); break;
       case "offboarding": await hr.offboardingCommand(ctx, String(body.id), body); break;
       case "payroll-changes": return NextResponse.json(await hr.payrollChanges(ctx, body));
+      // Build-pack additions (scope register section 10)
+      case "training-complete": await hr.completeTraining(ctx, String(body.id), body); break;
+      case "payroll-input": return NextResponse.json(await hr.createPayrollInput(ctx, body));
+      case "payroll-input-decision": await hr.decidePayrollInput(ctx, String(body.id), String(body.op), body.comment); break;
+      case "attendance": await hr.recordAttendance(ctx, body); break;
+      case "agreement": return NextResponse.json(await hr.issueAgreement(ctx, body));
+      case "reactivate": await reactivatePerson(ctx, String(body.id)); break;
       default: throw new UserError("Unknown action.");
     }
     return NextResponse.json({ ok: true });

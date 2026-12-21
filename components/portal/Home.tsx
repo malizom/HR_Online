@@ -67,6 +67,9 @@ export function Home({ data, go }: { data: HrData; go: (page: string) => void })
 
 export function Profile({ data, post, busy }: { data: HrData; post: Post; busy: boolean }) {
   return (<>
+    {data.agreements.filter(a => !a.acknowledgedAt).length > 0 && (
+      <div className="warn">You have {data.agreements.filter(a => !a.acknowledgedAt).length} document(s) to read and acknowledge — open the <b>Documents</b> tab below.</div>
+    )}
     <EmployeeProfile id={data.me.id} data={data} post={post} busy={busy} />
     {data.acknowledgements.length > 0 && (
       <div className="card spaced">

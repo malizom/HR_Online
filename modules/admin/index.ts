@@ -184,7 +184,7 @@ export async function issueParticulars(ctx: Ctx, personId: string) {
 export async function pendingAcknowledgements(tx: Tx, ctx: Ctx) {
   const docs = await tx.select({ a: schema.ackDocuments, ack: schema.acknowledgements }).from(schema.ackDocuments)
     .leftJoin(schema.acknowledgements, and(eq(schema.acknowledgements.ackDocumentId, schema.ackDocuments.id), eq(schema.acknowledgements.personId, ctx.person.id)))
-    .where(and(eq(schema.ackDocuments.personId, ctx.person.id), isNull(schema.ackDocuments.supersededById)));
+    .where(and(eq(schema.ackDocuments.personId, ctx.person.id), eq(schema.ackDocuments.kind, "written_particulars"), isNull(schema.ackDocuments.supersededById)));
   const out = [];
   for (const d of docs) {
     const [p] = await tx.select().from(schema.people).where(eq(schema.people.id, ctx.person.id));
@@ -216,6 +216,20 @@ export async function setLastWorkingDay(ctx: Ctx, personId: string, raw: unknown
   await withFirm(ctx.firm.id, async tx => {
     await tx.update(schema.people).set({ lastWorkingDay: r.data.lastWorkingDay, employmentStatus: "on_notice", updatedAt: new Date() }).where(eq(schema.people.id, personId));
     await audit(tx, ctx.actor, "person.notice", "person", personId, r.data);
+  });
+}
+
+/** U7: bring a deactivated account back (a rehire, or an exit entered by mistake). Audited and shown on the employment history. */
+export async function reactivatePerson(ctx: Ctx, personId: string) {
+  need(can(who(ctx), "people.offboard"));
+  await withFirm(ctx.firm.id, async tx => {
+    const [p] = await tx.select().from(schema.people).where(eq(schema.people.id, personId));
+    if (!p) throw new UserError("Person not found.", 404);
+    if (!p.deactivatedAt) throw new UserError("This account is already active.");
+    await tx.update(schema.people).set({ deactivatedAt: null, employmentStatus: "active", lastWorkingDay: null, updatedAt: new Date() }).where(eq(schema.people.id, p.id));
+    await tx.insert(schema.employmentEvents).values({ firmId: ctx.firm.id, personId: p.id, kind: "reactivation", effectiveDate: todayIn(ctx.firm.timezone),
+      summary: "Account reactivated", createdBy: ctx.person.id });
+    await audit(tx, ctx.actor, "person.reactivate", "person", p.id);
   });
 }
 

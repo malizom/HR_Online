@@ -82,3 +82,4 @@ form.inline,.inline{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
 form.inline select,form.inline input,.inline>select,.inline>input{width:auto;min-width:140px}
 form.inline label{margin:0}form.inline label.grow,form.inline input.grow{flex:1}
 table.roster{border-collapse:separate;border-spacing:3px;background:none}table.roster td.cell{background-image:none}
+.listrow.wrap>form.inline{flex-basis:100%;margin-top:6px}

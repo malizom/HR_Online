@@ -1,11 +1,12 @@
 "use client";
 // Shared types and helpers for the portal screens (design doc 06).
+import { useState } from "react";
 
 export type Role = "admin" | "manager" | "staff" | "viewer";
 export type Person = {
   id: string; owner: string; name: string; email: string; role: Role; status: "Draft" | "In review" | "Complete"; admitted: boolean;
   phone?: string; title?: string; department?: string; departmentId?: string | null; start?: string; reportsToId?: string | null;
-  isManager?: boolean; directReports?: number; isFeeEarner?: boolean; employeeNo?: string; employmentStatus?: string; lastWorkingDay?: string; employmentType?: string;
+  deactivated?: boolean; isManager?: boolean; directReports?: number; isFeeEarner?: boolean; employeeNo?: string; employmentStatus?: string; lastWorkingDay?: string; employmentType?: string;
 };
 export type Doc = { id: string; owner: string; category: string; name: string; status: string; reason?: string };
 export type CoverItem = { matterRef: string; itemType: string; due: string; location: string };
@@ -34,6 +35,7 @@ export type HrData = {
   dashboard: Record<string, any> | null; team: { approvalsWaiting: number; oldestDays: number; teamAwayThisWeek: number; teamSize: number } | null;
   demo?: boolean; settings: any; emergencyContact: { name: string; relationship: string; phone: string } | null;
   // Later releases (R2/R3)
+  payrollInputs: any[]; agreements: any[]; payrollInputKinds: Record<string, string>; agreementKinds: Record<string, string>;
   requests: any[]; reviews: any[]; assets: { assets: any[]; mine: any[] }; policies: any[]; announcements: any[]; offboardings: any[];
   reminders: { text: string; page: string; level: "info" | "warn" | "alert" }[];
   requestKinds: Record<string, string>; letterTemplates: Record<string, string>; credentialKinds: Record<string, string>;
@@ -74,7 +76,7 @@ export const nameOf = (list: { id: string; name: string }[], id?: string | null)
 
 export function Badge({ s }: { s: string }) {
   const green = ["Verified", "Approved", "Complete", "Acknowledged", "Handed over", "Accepted", "succeeded", "Valid", "Paid", "Confirmed", "Office", "Returned"];
-  const red = ["Rejected", "Declined", "Cover declined", "failed", "Certificate needed", "Lapsed", "Ended"];
+  const red = ["Rejected", "Declined", "Cover declined", "failed", "Certificate needed", "Lapsed", "Ended", "Deactivated", "Overdue"];
   const amber = ["Pending", "Awaiting cover", "In review", "Handover due", "Not acknowledged", "On notice", "Expiring", "With manager", "With HR", "Self-assessment", "Manager review", "To acknowledge", "Open", "In progress", "Extended", "Away"];
   return <span className={"badge " + (green.includes(s) ? "green" : red.includes(s) ? "red" : amber.includes(s) ? "amber" : "")}>{s}</span>;
 }
@@ -94,3 +96,16 @@ export const KIND_LABEL: Record<string, string> = {
   opening: "Opening balance", accrual: "Earned", taken: "Taken", reversal: "Cancelled — returned", adjustment: "Adjustment",
   carry_over_in: "Carried in", carry_over_out: "Carried out", forfeiture: "Forfeited", payout: "Paid out", closure: "Firm closure",
 };
+
+/** U11: search and paging for long lists. Shows `size` rows and a "Show more" button; searching resets to the first page. */
+export function usePaged<T>(rows: T[], text: (row: T) => string, size = 25) {
+  const [q, setQ] = useState("");
+  const [n, setN] = useState(size);
+  const needle = q.trim().toLowerCase();
+  const found = needle ? rows.filter(r => text(r).toLowerCase().includes(needle)) : rows;
+  return {
+    shown: found.slice(0, n), total: found.length,
+    search: <input className="search" type="search" aria-label="Search" placeholder="Search…" value={q} onChange={e => { setQ(e.target.value); setN(size); }} />,
+    more: found.length > n ? <div className="inline"><button onClick={() => setN(n + size)}>Show more</button><small>Showing {n} of {found.length}</small></div> : null,
+  };
+}

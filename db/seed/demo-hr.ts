@@ -145,6 +145,23 @@ export async function seedDemoHr(firmId: string, ctx: Who, today: string) {
   await hr.caseCommand(hrCtx, { op: "letter", id: kase.id, template: "grievance_acknowledgement", extra: {} });
   await hr.caseCommand(hrCtx, { op: "note", id: kase.id, text: "Met with the employee and the supervising executive. Agreed an overtime roster for the remaining trial weeks; follow-up in two weeks." });
 
+  // ---------------------------------------------------------------- Section 10 of the scope register (build-pack additions)
+  // U3: an approved training request the person can close with a certificate.
+  await hr.decideRequest(hrCtx, trn.id, "approve");
+  // U6: a record correction request (fictional person).
+  await hr.createRequest(ctx("Pieter"), { kind: "record_update", title: "My start date", details: { subject: "My start date", message: "My file shows 1 February 2024; my contract started on 15 January 2024." } });
+  // U4: payroll inputs entered by HR; the person HR reports to approves (fictional staff only).
+  const allowance = await hr.createPayrollInput(hrCtx, { personId: id("Pieter"), kind: "allowance", effectiveDate: addDays(today, -10), amount: "1500.00", recurring: true, reference: "Travel allowance" });
+  await hr.decidePayrollInput(ctx("Matodzi"), allowance.id, "approve");
+  await hr.createPayrollInput(hrCtx, { personId: id("Thabo"), kind: "deduction", effectiveDate: monday(1), amount: "350.50", reference: "Parking bay" });
+  // U2: a confidentiality undertaking issued for acknowledgement (fictional person).
+  await hr.issueAgreement(hrCtx, { personId: id("Pieter"), category: "nda", title: "Client confidentiality 2027", dueDate: addDays(today, 10),
+    body: "**Confidentiality undertaking**\n\nI will keep confidential everything I learn about the firm's clients and their matters, during and after my employment, and will access client files only through the firm's systems." });
+  // U5: a review date on the confidential case.
+  await hr.caseCommand(hrCtx, { op: "review", id: kase.id, nextReviewDate: addDays(today, 14) });
+  // U1: attendance recorded by HR for the start of this week.
+  for (const first of ["Tamlyn", "Tumelo", "Malaika"]) await hr.recordAttendance(hrCtx, { personId: id(first), date: monday(0), status: "office" });
+
   // ---------------------------------------------------------------- N1–N3: a resignation in progress (fictional person)
   const off = await hr.startOffboarding(hrCtx, { personId: id("Sarah"), type: "resignation", noticeDate: addDays(today, -6), lastWorkingDay: addDays(monday(4), 4) });
   await hr.offboardingCommand(hrCtx, off.id, { op: "check", key: "letter" });

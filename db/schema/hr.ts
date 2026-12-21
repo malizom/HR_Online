@@ -1,6 +1,6 @@
 // Later-release HR records (scope register sections D2, E–N). Design doc 02 extension for the full-product demo.
 // Reuses: documents (contracts G1), ack_documents + acknowledgements (policy library G2/G3), workflow engine (all approvals).
-import { boolean, date, foreignKey, index, integer, jsonb, numeric, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, date, foreignKey, index, integer, jsonb, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { firmId, id, stamps } from "./_common";
 import { firms } from "./platform";
 import { people } from "./org";
@@ -9,7 +9,7 @@ import { documents } from "./onboarding";
 const firmFk = (t: { firmId: any }) => foreignKey({ columns: [t.firmId], foreignColumns: [firms.id] });
 
 /** D2 — employment history timeline. */
-export const employmentEventKind = pgEnum("employment_event_kind", ["hire", "promotion", "transfer", "title_change", "pattern_change", "type_change", "manager_change", "exit"]);
+export const employmentEventKind = pgEnum("employment_event_kind", ["hire", "promotion", "transfer", "title_change", "pattern_change", "type_change", "manager_change", "exit", "reactivation"]);
 export const employmentEvents = pgTable("employment_events", {
   id: id(),
   firmId: firmId(),
@@ -46,7 +46,7 @@ export const credentials = pgTable("credentials", {
 
 /** E1, E3, I2, K1, M1, G4, N3 — staff-initiated requests with approval through the workflow engine. */
 export const requestKind = pgEnum("hr_request_kind", [
-  "work_arrangement", "overtime", "training", "expense", "employment_letter", "certificate_of_service", "uif_forms", "hr_query", "coi_declaration",
+  "work_arrangement", "overtime", "training", "expense", "employment_letter", "certificate_of_service", "uif_forms", "hr_query", "coi_declaration", "record_update",
 ]);
 export const hrRequests = pgTable("hr_requests", {
   id: id(),
@@ -64,6 +64,9 @@ export const hrRequests = pgTable("hr_requests", {
   response: text("response"),
   letterId: uuid("letter_id"),
   paidAt: timestamp("paid_at", { withTimezone: true }),
+  /** U3 — training close-out: the certificate uploaded and the course record it created. */
+  completionDocumentId: uuid("completion_document_id").references(() => documents.id),
+  completedCredentialId: uuid("completed_credential_id"),
   workflowInstanceId: uuid("workflow_instance_id"),
   ...stamps,
 }, t => [index("hr_requests_person_idx").on(t.firmId, t.personId), index("hr_requests_kind_idx").on(t.firmId, t.kind), firmFk(t)]);
@@ -116,7 +119,7 @@ export const assetAssignments = pgTable("asset_assignments", {
 }, t => [index("asset_assignments_person_idx").on(t.firmId, t.personId), firmFk(t)]);
 
 /** L1–L2 — confidential HR cases: named officers only, every access logged. */
-export const caseKind = pgEnum("hr_case_kind", ["disciplinary", "grievance", "incapacity", "performance", "other"]);
+export const caseKind = pgEnum("hr_case_kind", ["disciplinary", "grievance", "incapacity", "performance", "other", "support"]);
 export const hrCases = pgTable("hr_cases", {
   id: id(),
   firmId: firmId(),
@@ -127,6 +130,7 @@ export const hrCases = pgTable("hr_cases", {
   officerIds: uuid("officer_ids").array().notNull(),
   status: text("status").notNull().default("open"),
   notes: jsonb("notes_json").notNull().default([]),
+  nextReviewDate: date("next_review_date", { mode: "string" }), // U5
   ...stamps,
 }, t => [index("hr_cases_firm_idx").on(t.firmId, t.caseNo), firmFk(t)]);
 
@@ -171,3 +175,31 @@ export const offboardings = pgTable("offboardings", {
   managerSignedOffAt: timestamp("manager_signed_off_at", { withTimezone: true }),
   ...stamps,
 }, t => [index("offboardings_person_idx").on(t.firmId, t.personId), firmFk(t)]);
+
+/** U4 — payroll inputs entered by HR and approved by a second person; approved inputs appear in the payroll change report (K2). */
+export const payrollInputKind = pgEnum("payroll_input_kind", ["allowance", "deduction", "salary_change", "bonus", "other"]);
+export const payrollInputs = pgTable("payroll_inputs", {
+  id: id(),
+  firmId: firmId(),
+  personId: uuid("person_id").notNull().references(() => people.id),
+  kind: payrollInputKind("kind").notNull(),
+  effectiveDate: date("effective_date", { mode: "string" }).notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2, mode: "number" }).notNull(),
+  recurring: boolean("recurring").notNull().default(false),
+  reference: text("reference"),
+  notes: text("notes"),
+  workflowInstanceId: uuid("workflow_instance_id"),
+  ...stamps,
+}, t => [index("payroll_inputs_person_idx").on(t.firmId, t.personId), index("payroll_inputs_date_idx").on(t.firmId, t.effectiveDate), firmFk(t)]);
+
+/** U1 — optional daily attendance record kept by reception or HR. One row per person per day; a correction replaces the status. */
+export const attendanceStatus = pgEnum("attendance_status", ["office", "remote", "court", "absent"]);
+export const attendanceRecords = pgTable("attendance_records", {
+  id: id(),
+  firmId: firmId(),
+  personId: uuid("person_id").notNull().references(() => people.id),
+  date: date("date", { mode: "string" }).notNull(),
+  status: attendanceStatus("status").notNull(),
+  note: text("note"),
+  ...stamps,
+}, t => [uniqueIndex("attendance_person_date_uq").on(t.firmId, t.personId, t.date), firmFk(t)]);
