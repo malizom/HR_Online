@@ -1,5 +1,5 @@
 // People and the organogram. Admin adds staff; staff edit their own details. Doc 02 §4.
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { UserError } from "@/lib/storage";
@@ -61,8 +61,30 @@ const Profile = z.object({
   admitted: z.boolean().default(false),
 });
 
+/**
+ * Invite everyone who was created by the staff import and has not been invited yet. The import itself sends nothing, so
+ * the staff list can be loaded ahead of go-live and the invitations sent on the day. Safe to press twice.
+ */
+export async function sendInvitations(ctx: Ctx, portalUrl: string) {
+  if (ctx.person.role !== "admin") throw new UserError("Not allowed.", 403);
+  return withFirm(ctx.firm.id, async tx => {
+    const waiting = await tx.select().from(schema.people).where(and(eq(schema.people.onboardingStatus, "invited"), eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt)));
+    const already = new Set(waiting.length ? (await tx.select({ k: schema.notifications.dedupeKey }).from(schema.notifications)
+      .where(inArray(schema.notifications.dedupeKey, waiting.map(p => `invite:${p.id}:email`)))).map(r => r.k) : []);
+    const todo = waiting.filter(p => !already.has(`invite:${p.id}:email`));
+    for (const p of todo) await enqueue(tx, { firmId: ctx.firm.id, recipientId: p.id, templateKey: "onboarding.invite", channels: ["email"],
+      payload: { person: p.firstName, firm: ctx.firm.displayName, link: portalUrl }, dedupeKey: `invite:${p.id}` });
+    await audit(tx, ctx.actor, "person.invite_all", "firm", ctx.firm.id, { invited: todo.length });
+    return { invited: todo.length, alreadyInvited: waiting.length - todo.length };
+  });
+}
+
 export async function updateOwnProfile(ctx: Ctx, raw: unknown) {
   if (ctx.person.role === "viewer") throw new UserError("Calendar viewers cannot make changes.", 403);
+  // Start date, job title and attorney status drive leave and required documents. Once the details are with HR they are
+  // HR's to change; the person asks through Requests → Correct my record.
+  if (["in_review", "complete"].includes(ctx.person.onboardingStatus))
+    throw new UserError("Your details are with HR. To change them, ask HR under Requests (Correct my record).", 403);
   const r = Profile.safeParse(raw);
   if (!r.success) throw new UserError(r.error.issues.some(i => i.path[0] === "start") ? "Employment start date is required." : "Full name and job title are required.");
   const { firstName, lastName } = splitName(r.data.name);

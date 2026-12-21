@@ -13,10 +13,10 @@ async function attempt(provider: string, fields: Record<string, string>) {
   catch (e) { if (e instanceof AuthError) redirect(`/signin?error=${e.type}`); throw e; }
 }
 
-export default async function SignIn({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+export default async function SignIn({ searchParams }: { searchParams: Promise<{ error?: string; expired?: string }> }) {
   const firm = await currentFirm();
   if (firm && (await currentCtx())) redirect("/");
-  const { error } = await searchParams;
+  const { error, expired } = await searchParams;
   const entra = await hasEntra(firm);
   const dev = devLoginEnabled();
   const personas = firm ? await demoPersonas(firm) : [];
@@ -30,6 +30,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
         <h1>People &amp; Leave</h1>
         {!firm ? <p>This address is not connected to a People portal.</p> : <>
           <p>Sign in with your {firm.displayName} Microsoft 365 account. Access is limited to staff listed by HR.</p>
+          {expired && !error && <div role="status" className="muted">You were signed out after a period without activity. Sign in again to continue.</div>}
           {error && <div role="alert" className="error">
             {error === "AccessDenied" ? "Your account isn't on the staff list yet. Ask HR to add your email." : personas.length ? "Sign-in failed — check the access code." : "Sign-in failed. Please try again."}
           </div>}

@@ -117,6 +117,11 @@ export async function updatePerson(ctx: Ctx, personId: string, raw: unknown) {
     const { effectiveDate, ...changes } = r.data;
     const [before] = await tx.select().from(schema.people).where(eq(schema.people.id, personId));
     if (!before) throw new UserError("Person not found.", 404);
+    // The firm must always have someone who can administer the portal.
+    if (before.role === "admin" && changes.role && changes.role !== "admin") {
+      const admins = await tx.select({ id: schema.people.id }).from(schema.people).where(and(eq(schema.people.role, "admin"), eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt)));
+      if (admins.length <= 1) throw new UserError("This is the only HR administrator. Make someone else an administrator first.");
+    }
     await tx.update(schema.people).set({ ...changes, updatedAt: new Date() }).where(eq(schema.people.id, personId));
     // D2: every employment change becomes a dated entry on the person's history.
     await recordEmploymentChanges(tx, ctx, before, changes, effectiveDate ?? todayIn(ctx.firm.timezone));
@@ -215,6 +220,9 @@ export async function setLastWorkingDay(ctx: Ctx, personId: string, raw: unknown
   if (!r.success) throw new UserError("Choose the last working day.");
   if (personId === ctx.person.id) throw new UserError("You cannot offboard yourself.");
   await withFirm(ctx.firm.id, async tx => {
+    const [p] = await tx.select().from(schema.people).where(eq(schema.people.id, personId));
+    if (!p) throw new UserError("Person not found.", 404);
+    if (p.deactivatedAt) throw new UserError("This person has already left.");
     await tx.update(schema.people).set({ lastWorkingDay: r.data.lastWorkingDay, employmentStatus: "on_notice", updatedAt: new Date() }).where(eq(schema.people.id, personId));
     await audit(tx, ctx.actor, "person.notice", "person", personId, r.data);
   });

@@ -147,6 +147,31 @@ describe("firm closures", () => {
   });
 });
 
+describe("staff administration", () => {
+  it("a person cannot change their own start date, title or attorney status once HR has their details", async () => {
+    const { updateOwnProfile } = await import("@/modules/people");
+    await expect(updateOwnProfile(await ctxFor("staff"), { name: "Staff T", title: "Partner", start: "2015-01-01", admitted: true })).rejects.toThrow(/with HR/);
+    expect((await ctxFor("staff")).person.startDate).toBe("2024-02-01");
+  });
+  it("the only HR administrator cannot be demoted; with a second one it is allowed", async () => {
+    const { updatePerson } = await import("@/modules/admin");
+    await expect(updatePerson(await ctxFor("admin"), ids.admin, { role: "staff" })).rejects.toThrow(/only HR administrator/);
+    await updatePerson(await ctxFor("admin"), ids.manager, { role: "admin" });
+    await updatePerson(await ctxFor("admin"), ids.manager, { role: "manager" });
+    expect((await ctxFor("admin")).person.role).toBe("admin");
+  });
+  it("invitations go once to imported staff who have not been invited, and only HR can send them", async () => {
+    const { sendInvitations } = await import("@/modules/people");
+    const r = await runImport(await ctxFor("admin"), "staff", "first_name;last_name;work_email;start_date\nNew;One;new.one@h2.test;2027/03/01\nNew;Two;new.two@h2.test;2027/03/01\n", true);
+    expect(r).toMatchObject({ errors: [], applied: 2 });
+    await expect(sendInvitations(await ctxFor("staff"), "http://x/")).rejects.toThrow(/Not allowed/);
+    expect(await sendInvitations(await ctxFor("admin"), "http://x/")).toEqual({ invited: 2, alreadyInvited: 0 });
+    expect(await sendInvitations(await ctxFor("admin"), "http://x/")).toEqual({ invited: 0, alreadyInvited: 2 });
+    const invites = await withFirm(firmId, async tx => (await tx.select().from(schema.notifications)).filter(n => n.templateKey === "onboarding.invite"));
+    expect(invites.length).toBe(2);
+  });
+});
+
 describe("exports", () => {
   it("stop a spreadsheet from running a name as a formula, and leave numbers alone", () => {
     expect(csvCell("=HYPERLINK(\"http://x\")")).toBe("\"'=HYPERLINK(\"\"http://x\"\")\"");

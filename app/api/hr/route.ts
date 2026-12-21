@@ -14,7 +14,7 @@ import { allow } from "@/lib/rate-limit";
 import { withFirm } from "@/lib/db";
 import { UserError } from "@/lib/storage";
 import { currentCtx, type Ctx } from "@/modules/identity/actor";
-import { addStaff, displayName, listDepartments, listPeople, updateOwnProfile } from "@/modules/people";
+import { addStaff, sendInvitations, displayName, listDepartments, listPeople, updateOwnProfile } from "@/modules/people";
 import { completeOnboarding, submitOnboarding } from "@/modules/onboarding";
 import { downloadDocument, listCategories, listDocuments, reviewDocument, uploadDocument } from "@/modules/documents";
 import { attachCertificate, balancesFor, calendar, confirmHandover, decideLeave, listHolidays, listLeave, listLeaveTypes, previewLeave, requestLeave } from "@/modules/leave";
@@ -192,6 +192,7 @@ export async function POST(req: Request) {
       case "import": return NextResponse.json(await runImport(ctx, body.kind === "balances" ? "balances" : "staff", String(body.csv ?? ""), !!body.apply));
       case "payroll": return NextResponse.json(await payrollExport(ctx, body));
       case "add": await addStaff(ctx, body, portalUrl(req)); break;
+      case "invite-all": return NextResponse.json(await sendInvitations(ctx, portalUrl(req)));
       case "onboard": await completeOnboarding(ctx, String(body.id)); break;
       case "document": await reviewDocument(ctx, String(body.id), body.status === "Verified" ? "verified" : "rejected", body.reason); break;
       // Later releases
