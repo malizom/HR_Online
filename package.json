@@ -10,7 +10,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "node tests/e2e/smoke.mjs",
+    "test:e2e": "node tests/e2e/smoke.mjs && node tests/e2e/access-audit.mjs",
     "db:generate": "drizzle-kit generate",
     "db:rls": "tsx scripts/gen-rls.mjs ./db/schema/index.ts",
     "db:migrate": "tsx scripts/migrate.ts",

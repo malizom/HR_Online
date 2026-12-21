@@ -47,6 +47,15 @@ export default function PeoplePortal() {
   }
   useEffect(() => { load().catch(() => setError("Unable to connect. Please reload.")); }, []);
 
+  // Keep the session alive while the person is working: clicking or typing renews it, at most once a minute.
+  // With no activity for the firm's idle period the session ends, and the next action returns to sign-in.
+  useEffect(() => {
+    let last = Date.now();
+    const renew = () => { if (Date.now() - last < 60_000) return; last = Date.now(); fetch("/api/auth/session").catch(() => {}); };
+    window.addEventListener("pointerdown", renew); window.addEventListener("keydown", renew);
+    return () => { window.removeEventListener("pointerdown", renew); window.removeEventListener("keydown", renew); };
+  }, []);
+
   /** POST an action. `reload: false` = quiet call (previews): returns { error } instead of showing a banner and does not refresh. */
   async function post(body: FormData | Record<string, unknown>, opts: { reload?: boolean } = {}) {
     const quiet = opts.reload === false;
@@ -57,6 +66,7 @@ export default function PeoplePortal() {
         headers: body instanceof FormData ? {} : { "Content-Type": "application/json" },
         body: body instanceof FormData ? body : JSON.stringify(body),
       });
+      if (r.status === 401) { window.location.assign("/signin?expired=1"); return false; }
       const j = await r.json();
       if (!r.ok) { if (quiet) return { error: j.error }; throw new Error(j.error); }
       if (!quiet) await load();
@@ -170,7 +180,9 @@ export default function PeoplePortal() {
                       <label className="check"><input type="checkbox" name="admitted" defaultChecked={me.admitted} /> I am an admitted attorney</label>
                       <div className="formfooter">
                         <span>All staff levels complete onboarding.</span>
-                        <button disabled={busy || isViewer} className="primary">Save &amp; continue <ChevronRight size={16} /></button>
+                        {me.status === "Draft"
+                          ? <button disabled={busy || isViewer} className="primary">Save &amp; continue <ChevronRight size={16} /></button>
+                          : <span className="muted">Your details are with HR. To change them, use Requests → Correct my record.</span>}
                       </div>
                     </form>
                   </>) : step === 2 ? (<>

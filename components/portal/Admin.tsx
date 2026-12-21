@@ -99,6 +99,7 @@ function Imports({ post, busy }: { post: Post; busy: boolean }) {
   const tmpl = kind === "staff"
     ? "employee_no,first_name,last_name,work_email,job_title,department,reports_to_email,role,employment_type,is_fee_earner,is_admitted_attorney,start_date,work_pattern\n"
     : "employee_no,leave_code,as_at_date,available_days\n";
+  const [invited, setInvited] = useState<{ invited: number; alreadyInvited: number } | null>(null);
   const run = async (apply: boolean) => { const r = await post({ action: "import", kind, csv, apply }, { reload: apply }); if (r && !r.error) setRep(r); };
   return (
     <div className="card spaced">
@@ -114,6 +115,10 @@ function Imports({ post, busy }: { post: Post; busy: boolean }) {
       {csv && <p className="muted-inline">{csv.trim().split("\n").length - 1} rows loaded.</p>}
       {rep && (rep.errors.length ? <div className="warn"><b>{rep.errors.length} errors — fix and validate again:</b><ul>{rep.errors.slice(0, 50).map((e: any, i: number) => <li key={i}>Row {e.row}: {e.message}</li>)}</ul></div>
         : <p className="okline">{rep.applied ? `Applied ${rep.applied} rows.` : `All ${rep.rows} rows are valid.`}</p>)}
+      <h3>Invitations</h3>
+      <p className="muted">Importing staff does not email anyone. When you are ready for people to sign in, send the invitations. People already invited are not emailed again.</p>
+      <button disabled={busy} onClick={async () => { const r = await post({ action: "invite-all" }, { reload: false }); if (r && !r.error) setInvited(r); }}>Send invitations</button>
+      {invited && <p className="okline">{invited.invited ? `Invitation sent to ${invited.invited} ${invited.invited === 1 ? "person" : "people"}.` : "Nobody is waiting for an invitation."}{invited.alreadyInvited ? ` ${invited.alreadyInvited} had already been invited.` : ""}</p>}
     </div>
   );
 }

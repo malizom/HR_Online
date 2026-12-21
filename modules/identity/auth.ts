@@ -40,6 +40,20 @@ async function recordSignIn(firm: Firm | null, email: string | null, personId: s
   }).catch(() => {});
 }
 
+const ABSOLUTE_HOURS = 8;
+const idleCache = new Map<string, { minutes: number; at: number }>();
+async function idleMinutesFor(firm: Firm | null): Promise<number> {
+  const override = Number(process.env.SESSION_IDLE_SECONDS_FOR_TESTS);
+  if (override > 0 && process.env.NODE_ENV !== "production") return override / 60;
+  if (!firm) return 30;
+  const hit = idleCache.get(firm.id);
+  if (hit && Date.now() - hit.at < 60_000) return hit.minutes;
+  const [s] = await withFirm(firm.id, tx => tx.select({ m: schema.firmSettings.sessionIdleMinutes }).from(schema.firmSettings)).catch(() => []);
+  const minutes = Math.min(Math.max(s?.m ?? 30, 5), 480);
+  idleCache.set(firm.id, { minutes, at: Date.now() });
+  return minutes;
+}
+
 export const { handlers, auth, signIn, signOut } = NextAuth(async (req): Promise<NextAuthConfig> => {
   const firm = await firmByHost(await hostOf(req));
   const providers: NextAuthConfig["providers"] = [];
@@ -77,11 +91,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async (req): Promise
     }));
   }
 
-  const idleMinutes = 30;
+  // Sessions end after a period without activity (firm setting, 30 minutes by default) and, however active, 8 hours
+  // after sign-in. Reading the session in a route handler does not renew the cookie, so the portal page renews it
+  // through /api/auth/session while the person is clicking or typing (components/PeoplePortal.tsx).
+  const idleMinutes = await idleMinutesFor(firm);
   return {
     providers,
     trustHost: true,
-    session: { strategy: "jwt", maxAge: 60 * 60 * 8, updateAge: idleMinutes * 60 },
+    session: { strategy: "jwt", maxAge: Math.round(idleMinutes * 60) },
     pages: { signIn: "/signin", error: "/signin" },
     callbacks: {
       async signIn({ user, profile, account }) {
@@ -102,8 +119,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async (req): Promise
       async jwt({ token, user }) {
         if (user && firm) {
           const p = await findActivePerson(firm, String(user.email));
-          if (p) { token.personId = p.id; token.firmId = firm.id; }
+          if (p) { token.personId = p.id; token.firmId = firm.id; token.signedInAt = Date.now(); }
         }
+        if (typeof token.signedInAt === "number" && Date.now() - token.signedInAt > ABSOLUTE_HOURS * 3_600_000) return null;
         return token;
       },
       async session({ session, token }) {
