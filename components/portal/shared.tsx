@@ -8,7 +8,7 @@ export type Person = {
   phone?: string; title?: string; department?: string; departmentId?: string | null; start?: string; reportsToId?: string | null;
   deactivated?: boolean; isManager?: boolean; directReports?: number; isFeeEarner?: boolean; employeeNo?: string; employmentStatus?: string; lastWorkingDay?: string; employmentType?: string;
 };
-export type Doc = { id: string; owner: string; category: string; name: string; status: string; reason?: string };
+export type Doc = { id: string; owner: string; category: string; name: string; status: string; reason?: string; replacement?: boolean };
 export type CoverItem = { matterRef: string; itemType: string; due: string; location: string };
 export type Leave = {
   id: string; owner: string; name: string; type: string; typeCode: string; start: string; end: string; startHalf?: string | null; endHalf?: string | null;

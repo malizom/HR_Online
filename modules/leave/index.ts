@@ -259,7 +259,7 @@ async function handoverAt(tx: Tx, start: ISODate) {
 }
 
 /** 08:00 SAST N working days after `from`. */
-async function workingDaysAfter(tx: Tx, from: ISODate, n: number) {
+export async function workingDaysAfter(tx: Tx, from: ISODate, n: number) {
   const hol = new Set((await holidaysBetween(tx, from, addDays(from, n * 3 + 14))).map(h => h.observedDate));
   let d = from, k = 0;
   while (k < n) { d = addDays(d, 1); if (weekday(d) <= 5 && !hol.has(d)) k++; }

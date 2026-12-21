@@ -49,6 +49,42 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeDb(); vi.useRealTimers(); });
 
+describe("replacing a document after onboarding", () => {
+  const queued = (docId: string) => withFirm(firmId, async tx => (await tx.select().from(schema.notifications))
+    .filter(n => n.dedupeKey.includes(docId)).map(n => ({ key: n.templateKey, status: n.status, to: n.recipientId, later: n.sendAfter.getTime() > Date.now() })));
+  it("keeps the person onboarded, tells HR at once and schedules reminders that stop when HR decides", async () => {
+    const first = await upload("other", "ID");
+    await reviewDocument(await ctxFor("admin"), first, "verified");
+    const second = await upload("other", "ID");
+    expect((await ctxFor("other")).person.onboardingStatus).toBe("complete");
+    const status = async () => withFirm(firmId, async tx => (await requiredDocuments(tx, (await ctxFor("other")).person)).find(d => d.code === "ID")!.status);
+    expect(await status()).toBe("pending");
+    // The first upload was also made after onboarding, so it too notified HR; its reminders ended when it was verified.
+    expect((await queued(first)).filter(n => n.key === "document.review_reminder").every(n => n.status === "cancelled")).toBe(true);
+    const q = await queued(second);
+    expect(q.every(n => n.to === ids.admin)).toBe(true);
+    expect(q.filter(n => n.key === "document.replaced" && !n.later).length).toBe(2);           // email + in-app, now
+    expect(q.filter(n => n.key === "document.review_reminder" && n.later && n.status === "queued").length).toBe(4); // 3 and 5 working days
+    // Still able to request leave while the new copy waits.
+    const c = await ctxFor("other");
+    await expect(requestLeave(c, { type: "annual", start: "2026-12-21", end: "2026-12-21" }, "http://x/")).resolves.toBeTruthy();
+    // A rejection keeps them onboarded and stops the reminders; a further upload starts a fresh set.
+    await reviewDocument(await ctxFor("admin"), second, "rejected", "Blurred");
+    expect((await ctxFor("other")).person.onboardingStatus).toBe("complete");
+    expect((await queued(second)).filter(n => n.key === "document.review_reminder").every(n => n.status === "cancelled")).toBe(true);
+    const third = await upload("other", "ID");
+    const fourth = await upload("other", "ID");
+    expect((await queued(third)).filter(n => n.key === "document.review_reminder").every(n => n.status === "cancelled")).toBe(true);
+    expect((await queued(fourth)).filter(n => n.key === "document.review_reminder" && n.status === "queued").length).toBe(4);
+  });
+  it("does not notify HR for uploads during onboarding or for other document types", async () => {
+    const draft = await upload("attorney", "CV");
+    expect((await queued(draft)).length).toBe(0);
+    const receipt = await uploadDocument(await ctxFor("other"), pdf("r"), "RECEIPT");
+    expect((await queued(receipt.id)).length).toBe(0);
+  });
+});
+
 describe("onboarding documents", () => {
   const core = ["CV", "ID", "Banking", "Qualifications"];
   it("cannot be submitted until every required document is uploaded", async () => {
