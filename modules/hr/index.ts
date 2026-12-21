@@ -19,7 +19,7 @@ import { displayName } from "../people";
 import { enqueue } from "../notifications";
 import { allowedActions, getInstance, startWorkflow, transition } from "../workflow/engine";
 import { directReportIds, resolveApprover } from "../workflow/routing";
-import { balancesFor, todayIn } from "../leave";
+import { calendar, balancesFor, todayIn } from "../leave";
 import { addDays, addMonths, diffDays, longDate as ld } from "../leave/engine";
 const longDate = (s?: string | null) => (s ? ld(s) : "—");
 
@@ -864,10 +864,17 @@ export async function roster(ctx: Ctx, weekStart?: string) {
     const recorded = new Map((await tx.select().from(schema.attendanceRecords).where(and(gte(schema.attendanceRecords.date, days[0]), lte(schema.attendanceRecords.date, days[4]))))
       .map(a => [`${a.personId}|${a.date}`, a.status]));
     const RECORDED: Record<string, string> = { office: "Office", remote: "Remote", court: "Court", absent: "Absent" };
+    // C7/C8: reception needs to know where to send a call — who is covering someone who is away, and who works with whom.
+    const cal = (await calendar(tx, days[0])).filter(e => e.start <= days[4]);
+    const byId = new Map(people.map(p => [p.id, p]));
+    const supports = (id: string) => people.filter(x => x.worksWithId === id).map(displayName);
     return {
       canRecord: can(who(ctx), "attendance.record"), today,
+      covering: cal.filter(e => e.start <= today && e.end >= today && away.has(`${e.personId}|${today}`) && (e.coveredBy || e.worksWith))
+        .map(e => ({ away: e.name, coveredBy: e.coveredBy, worksWith: e.worksWith, until: e.end })),
       days: days.map(d => ({ date: d, label: longDate(d), holiday: hol.find(h => h.observedDate === d)?.name ?? "" })),
-      people: people.map(p => ({ id: p.id, name: displayName(p), title: p.jobTitle ?? "", cells: days.map(d => {
+      people: people.map(p => ({ id: p.id, name: displayName(p), title: p.jobTitle ?? "",
+        worksWith: p.worksWithId && byId.has(p.worksWithId) ? displayName(byId.get(p.worksWithId)!) : "", supports: supports(p.id), cells: days.map(d => {
         if (hol.some(h => h.observedDate === d)) return "Holiday";
         if (!(p.workPattern?.length ? p.workPattern : [1, 2, 3, 4, 5]).includes(((new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7) + 1)) return "Not working";
         if (away.has(`${p.id}|${d}`)) return "Away";

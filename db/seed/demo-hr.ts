@@ -89,6 +89,9 @@ export async function seedDemoHr(firmId: string, ctx: Who, today: string) {
   const coi = await hr.createRequest(ctx("Tumelo"), { kind: "coi_declaration", title: "Director of a family trust", details: { party: "Mootane Family Trust", nature: "Trustee; no matters with the firm" } });
   await hr.decideRequest(ctx("Nonkosi"), coi.id, "approve");
 
+  // ---------------------------------------------------------------- C7: secretary pairing (fictional staff only)
+  await withFirm(firmId, tx => tx.update(schema.people).set({ worksWithId: id("Sarah") }).where(eq(schema.people.id, id("Pieter"))));
+
   // ---------------------------------------------------------------- H1–H3: probation and reviews
   const muanoProb = await hr.startReview(hrCtx, { personId: id("Muano"), kind: "probation" });
   for (const m of [0, 1, 2]) await hr.reviewAction(ctx("Robyn"), muanoProb.id, { action: "milestone", milestone: m });

@@ -102,6 +102,15 @@ describe("imports", () => {
     const c = await ctxFor("staff");
     const opening = await withFirm(firmId, async tx => (await tx.select().from(schema.leaveLedger).where(eq(schema.leaveLedger.personId, c.person.id))).filter(l => l.entryKind === "opening"));
     expect(opening.map(l => [Number(l.days), l.effectiveDate])).toEqual([[12.5, "2026-11-01"]]);
+    // The stated balance is what the person has: accrual from before the date is not added on top, and accrual already
+    // written by the nightly job is restated rather than counted twice.
+    const annualNow = async (who: string) => { const p = (await ctxFor(who)).person; return withFirm(firmId, async tx => (await balancesFor(tx, p, todayIn())).find(b => b.code === "annual")!.available); };
+    expect(await annualNow("staff")).toBe(12.5);
+    const { accrueAll } = await import("@/modules/leave");
+    await accrueAll(firmId, todayIn());
+    expect(await annualNow("other")).toBeGreaterThan(8);          // accrued from the cycle start by the job
+    await runImport(await ctxFor("admin"), "balances", "employee_no,leave_code,as_at_date,available_days\nE101,ANN,2026-11-02,6\n", true);
+    expect(await annualNow("other")).toBe(6);
   });
   it("reports bad rows by number and applies nothing", async () => {
     const csv = ["employee_no,leave_code,as_at_date,available_days", "E101,ANN,2026-02-31,5", "E101,SICK,2026-11-01,", "E101,SICK,2026-11-01,3", "E999,ANN,2026-11-01,3", "E100,ANN,2026-11-01,4"].join("\n");
@@ -114,7 +123,7 @@ describe("imports", () => {
     expect(at(5)).toMatch(/not found/);
     expect(at(6)).toMatch(/already imported/);
     const c = await ctxFor("other");
-    expect(await withFirm(firmId, async tx => (await tx.select().from(schema.leaveLedger).where(eq(schema.leaveLedger.personId, c.person.id))).filter(l => l.entryKind === "opening").length)).toBe(0);
+    expect(await withFirm(firmId, async tx => (await tx.select().from(schema.leaveLedger).where(eq(schema.leaveLedger.personId, c.person.id))).filter(l => l.entryKind === "opening").length)).toBe(1);   // only the opening balance from the previous test: the rejected file added nothing
   });
   it("lets a second leave type be imported for the same date, and names a missing column", async () => {
     expect(await runImport(await ctxFor("admin"), "balances", "employee_no,leave_code,as_at_date,available_days\nE100,SICK,2026-11-01,20\n", true)).toMatchObject({ errors: [], applied: 1 });

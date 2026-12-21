@@ -45,12 +45,13 @@ function PersonPanel({ id, data, post, busy, close, embedded }: { id: string; da
           <form onSubmit={async e => {
             e.preventDefault(); const fd = new FormData(e.currentTarget);
             await act({ action: "person", id, changes: {
-              reportsToId: fd.get("reportsToId") || null, departmentId: fd.get("departmentId") || null, role: fd.get("role"), employeeNo: fd.get("employeeNo") || null,
+              reportsToId: fd.get("reportsToId") || null, worksWithId: fd.get("worksWithId") || null, departmentId: fd.get("departmentId") || null, role: fd.get("role"), employeeNo: fd.get("employeeNo") || null,
               employmentType: fd.get("employmentType"), isFeeEarner: fd.get("isFeeEarner") === "on", workPattern: JSON.parse(String(fd.get("pattern"))),
               ...(fd.get("startDate") ? { startDate: fd.get("startDate") } : {}) } });
           }}>
             <div className="formgrid">
               <label>Reports to<select name="reportsToId" defaultValue={p.reportsToId ?? ""}><option value="">— top of organogram —</option>{data.people.filter(x => x.id !== id).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+              <label>Secretary / assistant<select name="worksWithId" defaultValue={p.worksWithId ?? ""}><option value="">— none —</option>{data.people.filter(x => x.id !== id).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
               <label>Department<select name="departmentId" defaultValue={p.departmentId ?? ""}><option value="">—</option>{data.departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
               <label>Access role<select name="role" defaultValue={p.role}>{["staff", "manager", "viewer", "admin"].map(r => <option key={r}>{r}</option>)}</select></label>
               <label>Employee no.<input name="employeeNo" defaultValue={f.employeeNo ?? ""} /></label>
@@ -224,8 +225,45 @@ export function Reports({ data, post, busy }: { data: HrData; post: Post; busy: 
         </form>
       </div>
     )}
+    {data.can.payroll && <LiabilityAndTime post={post} busy={busy} today={data.today} monthStart={monthStart} />}
     {data.can.payroll && <PayrollChanges post={post} busy={busy} today={data.today} />}
     {data.can.payroll && <PayrollInputs data={data} post={post} busy={busy} />}
+  </>);
+}
+
+/** B12 leave liability in days, and B15 the derived record of time worked. Both download as CSV. */
+function LiabilityAndTime({ post, busy, today, monthStart }: { post: Post; busy: boolean; today: string; monthStart: string }) {
+  const [liab, setLiab] = useState<any>(null);
+  const [time, setTime] = useState<any>(null);
+  const fields = (e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); };
+  return (<>
+    <div className="card spaced">
+      <div className="sectiontitle"><h2>Annual leave owed</h2>{liab && <button onClick={() => download(liab.fileName, liab.csv)}><Download size={14} /> CSV</button>}</div>
+      <p className="muted">Annual leave days owed to each person on a date. The portal reports days; payroll applies each person’s daily rate to value them.</p>
+      <form className="inline" onSubmit={async e => { const res = await post({ action: "leave-liability", ...fields(e) }, { reload: false }); if (res?.rows) setLiab(res); }}>
+        <label>As at<input type="date" name="asAt" required defaultValue={today} /></label>
+        <button className="primary" disabled={busy}>Show</button>
+      </form>
+      {liab && (<>
+        <p><b>{liab.total} days</b> owed across {liab.rows.length} {liab.rows.length === 1 ? "person" : "people"} as at {longDate(liab.asAt)}.</p>
+        {liab.rows.length === 0 ? <p className="muted">Nobody has an annual leave balance on that date.</p> : (
+          <div className="tablewrap"><table className="grid"><thead><tr><th>Person</th><th>Department</th><th className="num">Days owed</th><th className="num">Overdrawn</th><th>Leave year ends</th></tr></thead>
+            <tbody>{liab.rows.map((x: any, i: number) => <tr key={i}><td>{x.name}</td><td>{x.department || "—"}</td><td className="num">{x.owed}</td><td className="num">{x.overdrawn || ""}</td><td>{shortDate(x.cycleEnd)}</td></tr>)}</tbody></table></div>)}
+      </>)}
+    </div>
+    <div className="card spaced">
+      <div className="sectiontitle"><h2>Record of time worked</h2>{time && <button onClick={() => download(time.fileName, time.csv)}><Download size={14} /> CSV</button>}</div>
+      <p className="muted">One line per person per day, worked out from working days, public holidays, approved leave, recorded absences and approved overtime. Nobody clocks in. The CSV holds the daily lines.</p>
+      <form className="inline" onSubmit={async e => { const res = await post({ action: "time-record", ...fields(e) }, { reload: false }); if (res?.summary) setTime(res); }}>
+        <label>From<input type="date" name="from" required defaultValue={monthStart} /></label>
+        <label>To<input type="date" name="to" required defaultValue={today} /></label>
+        <button className="primary" disabled={busy}>Show</button>
+      </form>
+      {time && (time.summary.length === 0 ? <p className="muted">Nobody was employed in that period.</p> : (
+        <div className="tablewrap"><table className="grid"><thead><tr><th>Person</th><th className="num">Ordinary hours</th><th className="num">Overtime hours</th><th className="num">Leave days</th></tr></thead>
+          <tbody>{time.summary.map((x: any) => <tr key={x.personId}><td>{x.name}</td><td className="num">{x.ordinaryHours}</td><td className="num">{x.overtimeHours || ""}</td><td className="num">{x.leaveDays || ""}</td></tr>)}</tbody></table>
+          <p className="muted">Based on {time.hoursPerDay} ordinary hours a working day.</p></div>))}
+    </div>
   </>);
 }
 

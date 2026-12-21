@@ -9,7 +9,7 @@ import { z } from "zod";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { putBytes, UserError } from "@/lib/storage";
 import { hashIdentifier } from "@/lib/crypto";
-import { csvCell } from "@/lib/csv";
+import { csvCell, isRealDate } from "@/lib/csv";
 import type { Person } from "@/db/schema";
 import { audit, logAccess } from "../audit";
 import { can } from "../permissions";
@@ -17,8 +17,8 @@ import type { Ctx } from "../identity/actor";
 import { displayName } from "../people";
 import { enqueue, cancelQueued } from "../notifications";
 import { directReportIds, resolveApprover } from "../workflow/routing";
-import { ACTIVE, balancesFor, loadPolicies, todayIn } from "../leave";
-import { addDays, longDate, resolvePolicy, workingDays } from "../leave/engine";
+import { ACTIVE, balancesFor, holidaysBetween, loadPolicies, todayIn } from "../leave";
+import { addDays, diffDays, longDate, resolvePolicy, workingDays } from "../leave/engine";
 
 const who = (ctx: Ctx) => ({ id: ctx.person.id, role: ctx.person.role, isManager: ctx.isManager });
 const need = (ok: boolean) => { if (!ok) throw new UserError("Not allowed.", 403); };
@@ -97,7 +97,7 @@ export async function personFile(ctx: Ctx, personId: string) {
 export async function updatePerson(ctx: Ctx, personId: string, raw: unknown) {
   need(can(who(ctx), "people.manage"));
   const r = z.object({
-    reportsToId: z.string().uuid().nullable().optional(), departmentId: z.string().uuid().nullable().optional(),
+    reportsToId: z.string().uuid().nullable().optional(), worksWithId: z.string().uuid().nullable().optional(), departmentId: z.string().uuid().nullable().optional(),
     role: z.enum(["admin", "manager", "staff", "viewer"]).optional(), employeeNo: z.string().trim().max(30).nullable().optional(),
     employmentType: z.enum(["permanent", "fixed_term", "candidate_attorney", "contractor", "part_time"]).optional(),
     isFeeEarner: z.boolean().optional(), workPattern: z.array(z.number().int().min(1).max(7)).min(1).max(7).nullable().optional(), startDate: ISO.optional(),
@@ -117,6 +117,7 @@ export async function updatePerson(ctx: Ctx, personId: string, raw: unknown) {
     const { effectiveDate, ...changes } = r.data;
     const [before] = await tx.select().from(schema.people).where(eq(schema.people.id, personId));
     if (!before) throw new UserError("Person not found.", 404);
+    if (changes.worksWithId && changes.worksWithId === personId) throw new UserError("A person cannot be paired with themselves.");
     // The firm must always have someone who can administer the portal.
     if (before.role === "admin" && changes.role && changes.role !== "admin") {
       const admins = await tx.select({ id: schema.people.id }).from(schema.people).where(and(eq(schema.people.role, "admin"), eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt)));
@@ -331,6 +332,90 @@ export async function reports(ctx: Ctx, year: number) {
     const headcount = depts.map(d => ({ department: d.name, count: people.filter(p => p.departmentId === d.id && p.employmentStatus !== "offboarded").length })).filter(x => x.count);
     const onboarding = ["invited", "draft", "in_review", "complete"].map(s => ({ status: s, count: people.filter(p => p.onboardingStatus === s).length }));
     return { year, scope: firmWide ? "firm" : "team", byMonth: byMonth.rows, balances, headcount, onboarding };
+  });
+}
+
+// ------------------------------------------------------------------ leave liability (B12) and the record of time worked (B15)
+
+/**
+ * B12: annual leave owed to each person on a date, in days. The portal reports days; the rand value is the payroll
+ * system's to work out (days × daily rate), so no pay figures are held here.
+ */
+export async function leaveLiability(ctx: Ctx, raw: unknown) {
+  need(can(who(ctx), "reports.firm"));
+  const r = z.object({ asAt: ISO.refine(isRealDate) }).safeParse(raw);
+  if (!r.success) throw new UserError("Choose a valid date.");
+  const asAt = r.data.asAt;
+  return withFirm(ctx.firm.id, async tx => {
+    const depts = new Map((await tx.select().from(schema.departments)).map(d => [d.id, d.name]));
+    const people = await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), eq(schema.people.onboardingStatus, "complete"))).orderBy(asc(schema.people.lastName));
+    const rows: { employeeNo: string; name: string; department: string; cycleEnd: string; owed: number; overdrawn: number }[] = [];
+    for (const p of people) {
+      // Everyone employed on the date: not yet started and already-left people are out.
+      if ((p.startDate && p.startDate > asAt) || (p.lastWorkingDay && p.lastWorkingDay < asAt)) continue;
+      const annual = (await balancesFor(tx, p, asAt)).find(b => b.code === "annual");
+      if (!annual) continue;
+      rows.push({ employeeNo: p.employeeNo ?? "", name: displayName(p), department: depts.get(p.departmentId ?? "") ?? "", cycleEnd: annual.cycleEnd,
+        owed: Math.max(0, annual.available), overdrawn: Math.max(0, -annual.available) });
+    }
+    const round = (n: number) => Math.round(n * 100) / 100;
+    const total = round(rows.reduce((s, x) => s + x.owed, 0));
+    const byDepartment = [...new Set(rows.map(x => x.department))].map(d => ({ department: d || "No department", owed: round(rows.filter(x => x.department === d).reduce((s, x) => s + x.owed, 0)) }));
+    await audit(tx, ctx.actor, "export.leave_liability", "export", null, { asAt, people: rows.length });
+    const csv = ["employee_no,name,department,annual_leave_days_owed,days_overdrawn,cycle_ends", ...rows.map(x => [x.employeeNo, x.name, x.department, x.owed, x.overdrawn, x.cycleEnd].map(csvCell).join(",")),
+      ["", "Total", "", total, "", ""].map(csvCell).join(",")].join("\n") + "\n";
+    return { asAt, rows, total, byDepartment, csv, fileName: `leave-liability-${asAt}.csv` };
+  });
+}
+
+/**
+ * B15: a record of time worked for each person and day (BCEA s31), derived from what the portal already knows — the
+ * person's working days, public holidays, approved leave, recorded attendance and approved overtime. Nobody clocks in.
+ */
+export async function timeRecord(ctx: Ctx, raw: unknown) {
+  need(can(who(ctx), "payroll.export"));
+  const r = z.object({ from: ISO.refine(isRealDate), to: ISO.refine(isRealDate) }).safeParse(raw);
+  if (!r.success || r.data.to < r.data.from) throw new UserError("Choose a valid period.");
+  const { from, to } = r.data;
+  if (diffDays(from, to) > 92) throw new UserError("Choose a period of three months or less.");
+  return withFirm(ctx.firm.id, async tx => {
+    const [settings] = await tx.select().from(schema.firmSettings);
+    const hoursPerDay = Number(settings?.defaultHoursPerDay ?? 8);
+    const people = await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), eq(schema.people.onboardingStatus, "complete"))).orderBy(asc(schema.people.lastName));
+    const hol = new Map((await holidaysBetween(tx, from, to)).map(h => [h.observedDate, h.name]));
+    const leave = new Map((await tx.execute(sql`select r.person_id, d.date::text as date, d.fraction::float as fraction, t.label, t.is_paid from leave_request_days d
+      join leave_requests r on r.id = d.request_id join leave_types t on t.id = r.leave_type_id join workflow_instances w on w.id = r.workflow_instance_id
+      where w.state in ('approved','completed') and d.fraction > 0 and d.date between ${from} and ${to}`)).rows
+      .map(x => { const l = x as { person_id: string; date: string; fraction: number; label: string; is_paid: boolean }; return [`${l.person_id}|${l.date}` as string, l] as const; }));
+    const absent = new Set((await tx.select().from(schema.attendanceRecords).where(and(gte(schema.attendanceRecords.date, from), lte(schema.attendanceRecords.date, to))))
+      .filter(a => a.status === "absent").map(a => `${a.personId}|${a.date}`));
+    const overtime = new Map<string, number>();
+    for (const { q } of await tx.select({ q: schema.hrRequests }).from(schema.hrRequests).innerJoin(schema.workflowInstances, eq(schema.workflowInstances.id, schema.hrRequests.workflowInstanceId))
+      .where(and(eq(schema.hrRequests.kind, "overtime"), inArray(schema.workflowInstances.state, ["approved", "paid"]), gte(schema.hrRequests.dateFrom, from), lte(schema.hrRequests.dateFrom, to))))
+      overtime.set(`${q.personId}|${q.dateFrom}`, (overtime.get(`${q.personId}|${q.dateFrom}`) ?? 0) + Number(q.hours ?? 0));
+    const lines: { employeeNo: string; name: string; date: string; status: string; ordinaryHours: number; overtimeHours: number }[] = [];
+    const summary: { personId: string; employeeNo: string; name: string; ordinaryHours: number; overtimeHours: number; leaveDays: number }[] = [];
+    for (const p of people) {
+      let worked = 0, ot = 0, leaveDays = 0;
+      for (let d = from; d <= to; d = addDays(d, 1)) {
+        if ((p.startDate && d < p.startDate) || (p.lastWorkingDay && d > p.lastWorkingDay)) continue;
+        const key = `${p.id}|${d}`, extra = overtime.get(key) ?? 0;
+        const working = (p.workPattern?.length ? p.workPattern : [1, 2, 3, 4, 5]).includes(((new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7) + 1);
+        const l = leave.get(key);
+        let status = "Worked", hours = hoursPerDay;
+        if (hol.has(d)) { status = `Public holiday: ${hol.get(d)}`; hours = 0; }
+        else if (!working) { status = "Not a working day"; hours = 0; }
+        else if (l) { status = l.fraction < 1 ? `Half day worked; ${l.label}` : l.label; hours = hoursPerDay * (1 - l.fraction); leaveDays += l.fraction; }
+        else if (absent.has(key)) { status = "Absent"; hours = 0; }
+        if (!working && !extra && !hol.has(d)) continue;   // weekends appear only when overtime was worked
+        worked += hours; ot += extra;
+        lines.push({ employeeNo: p.employeeNo ?? "", name: displayName(p), date: d, status, ordinaryHours: hours, overtimeHours: extra });
+      }
+      summary.push({ personId: p.id, employeeNo: p.employeeNo ?? "", name: displayName(p), ordinaryHours: worked, overtimeHours: ot, leaveDays });
+    }
+    await audit(tx, ctx.actor, "export.time_record", "export", null, { from, to, lines: lines.length });
+    const csv = ["employee_no,name,date,status,ordinary_hours,overtime_hours", ...lines.map(l => [l.employeeNo, l.name, l.date, l.status, l.ordinaryHours, l.overtimeHours].map(csvCell).join(","))].join("\n") + "\n";
+    return { from, to, hoursPerDay, summary, lines: lines.length, csv, fileName: `time-record-${from}-to-${to}.csv` };
   });
 }
 

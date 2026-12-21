@@ -57,6 +57,8 @@ export const people = pgTable("people", {
   role: personRole("role").notNull().default("staff"),
   departmentId: uuid("department_id"),
   reportsToId: uuid("reports_to_id"),
+  /** C7: the secretary or assistant who works with this person; callers are pointed to them when the person is away. */
+  worksWithId: uuid("works_with_id"),
   jobTitle: text("job_title"),
   employmentType: employmentType("employment_type").notNull().default("permanent"),
   isFeeEarner: boolean("is_fee_earner").notNull().default(false),
@@ -81,6 +83,7 @@ export const people = pgTable("people", {
   foreignKey({ columns: [t.firmId], foreignColumns: [firms.id] }),
   foreignKey({ columns: [t.departmentId], foreignColumns: [departments.id] }),
   foreignKey({ columns: [t.reportsToId], foreignColumns: [t.id] }),
+  foreignKey({ columns: [t.worksWithId], foreignColumns: [t.id] }),
 ]);
 
 /** Class S data, encrypted at the application layer. Every read is written to access_log. */
