@@ -406,7 +406,7 @@ export async function listRequests(tx: Tx, ctx: Ctx) {
     id: r.id, kind: r.kind, kindLabel: REQUEST_LABEL[r.kind], title: r.title, owner: r.personId, name: names.get(r.personId) ?? "", state: w.state,
     assignee: w.assigneeId ? names.get(w.assigneeId) ?? "" : "HR", dateFrom: r.dateFrom, dateTo: r.dateTo, amount: r.amount, hours: r.hours, matterRef: r.matterRef ?? "",
     details: r.details as Record<string, string>, response: r.response ?? "", letterId: r.letterId, paid: !!r.paidAt, completed: !!r.completedCredentialId, hasReceipt: !!r.receiptDocumentId,
-    receiptId: r.personId === ctx.person.id || isAdmin(ctx) ? r.receiptDocumentId : null, created: r.createdAt,
+    receiptId: r.personId === ctx.person.id || isAdmin(ctx) || w.assigneeId === ctx.person.id ? r.receiptDocumentId : null, created: r.createdAt,
     actions: allowedActions(w, ctx.person.id, ctx.person.role, r.personId),
   }));
 }
