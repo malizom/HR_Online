@@ -32,6 +32,8 @@ jobs:
       AUTH_TRUST_HOST: "true"
       DEV_LOGIN: "true"
       DEV_FIRM_SLUG: demo
+      # A fixed "today" for the seed, the server and the e2e suite, so results do not depend on the calendar.
+      PORTAL_TODAY: "2026-11-03"
       DATA_ENCRYPTION_KEY: Y2ktdGVzdC1rZXktbm90LWZvci1wcm9kdWN0aW9uISE=   # 32 bytes; test only
       UPLOAD_DIR: ./uploads
       NEXT_TELEMETRY_DISABLED: "1"

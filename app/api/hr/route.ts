@@ -22,6 +22,7 @@ import { addHoliday, applyClosure, changePolicy, createDelegation, listDelegatio
 import { runImport } from "@/modules/imports";
 import * as hr from "@/modules/hr";
 import { can, navFor } from "@/modules/permissions";
+import { normaliseHost } from "@/lib/tenancy";
 import { isDemoFirm } from "@/modules/identity/auth";
 import { schema } from "@/lib/db";
 import { eq } from "drizzle-orm";
@@ -32,6 +33,9 @@ export const dynamic = "force-dynamic";
 
 const fail = (e: unknown) => {
   if (e instanceof UserError) return NextResponse.json({ error: e.message }, { status: e.status });
+  // A malformed id (not a UUID) is a "not found", not a server fault.
+  const code = (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
+  if (code === "22P02") return NextResponse.json({ error: "Not found." }, { status: 404 });
   console.error(e);
   return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
 };
@@ -140,6 +144,10 @@ export async function POST(req: Request) {
   const ctx = await currentCtx();
   if (!ctx) return unauth();
   try {
+    // Writes must come from the portal's own pages: a browser on another site cannot post here with the person's session.
+    const origin = req.headers.get("origin");
+    if (origin && normaliseHost(new URL(origin).host) !== normaliseHost(req.headers.get("x-forwarded-host") || req.headers.get("host")))
+      throw new UserError("This request did not come from the portal.", 403);
     const upload = (req.headers.get("content-type") || "").includes("multipart/form-data");
     if (!allow(`w:${ctx.person.id}`, 120, 60_000) || (upload && !allow(`u:${ctx.person.id}`, 20, 600_000)))
       throw new UserError("Too many requests — please wait a minute and try again.", 429);

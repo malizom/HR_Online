@@ -8,6 +8,7 @@ import { enqueue } from "../notifications";
 import { getInstance, startWorkflow, transition } from "../workflow/engine";
 import { displayName } from "../people";
 import type { Ctx } from "../identity/actor";
+import { requiredDocuments } from "../documents";
 
 const STATUS_FROM_STATE = { draft: "draft", in_review: "in_review", complete: "complete" } as const;
 
@@ -21,6 +22,9 @@ export async function submitOnboarding(ctx: Ctx, portalUrl: string) {
   if (["in_review", "complete"].includes(ctx.person.onboardingStatus)) throw new UserError("Onboarding has already been submitted.");
   if (!ctx.person.jobTitle || !ctx.person.startDate) throw new UserError("Complete your personal and employment details first.");
   await withFirm(ctx.firm.id, async tx => {
+    // Every required document must be uploaded, and none may be sitting rejected, before HR is asked to review.
+    const outstanding = (await requiredDocuments(tx, ctx.person)).filter(d => d.status === "missing" || d.status === "rejected");
+    if (outstanding.length) throw new UserError(`Upload ${outstanding.map(d => d.label).join(", ")} before you submit.`);
     const inst = await instanceFor(tx, ctx, ctx.person.id, ctx.person.onboardingStatus);
     const next = await transition(tx, { instance: inst, action: "submit", actor: ctx.actor, actorRole: ctx.person.role, ownerId: ctx.person.id });
     await tx.update(schema.people).set({ onboardingStatus: STATUS_FROM_STATE[next.state as keyof typeof STATUS_FROM_STATE], updatedAt: new Date() }).where(eq(schema.people.id, ctx.person.id));
@@ -38,6 +42,9 @@ export async function completeOnboarding(ctx: Ctx, personId: string) {
     const [p] = await tx.select().from(schema.people).where(eq(schema.people.id, personId));
     if (!p) throw new UserError("Person not found.", 404);
     if (p.onboardingStatus !== "in_review") throw new UserError("Only submissions in review can be completed.");
+    // Onboarding is complete only when HR has verified the current copy of every required document.
+    const unverified = (await requiredDocuments(tx, p)).filter(d => d.status !== "verified");
+    if (unverified.length) throw new UserError(`Verify ${unverified.map(d => d.label).join(", ")} before completing onboarding.`);
     const inst = await instanceFor(tx, ctx, p.id, p.onboardingStatus);
     // An admin completing their OWN onboarding is allowed only when they are the firm's sole admin (bootstrap).
     const ownerId = p.id === ctx.person.id && (await soleAdmin(tx, ctx.person.id)) ? "__bootstrap__" : p.id;

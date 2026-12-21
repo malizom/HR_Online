@@ -23,8 +23,13 @@ export const PENDING = ["awaiting_cover", "cover_declined", "pending_approval"];
 export const ACTIVE = [...PENDING, "approved", "completed"];
 const NO_BALANCE: Category[] = ["parental", "maternity", "adoption", "unpaid", "special"];
 
+/**
+ * Today's date in the firm's timezone. PORTAL_TODAY=YYYY-MM-DD fixes it for tests and demo rehearsals, so date-sensitive
+ * checks (notice periods, public holidays, cycle roll-overs) give the same result on any day. Ignored in production.
+ */
 export const todayIn = (tz = "Africa/Johannesburg") =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  process.env.NODE_ENV !== "production" && /^\d{4}-\d{2}-\d{2}$/.test(process.env.PORTAL_TODAY ?? "") ? process.env.PORTAL_TODAY!
+    : new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
 // ------------------------------------------------------------------ inputs
 
