@@ -649,6 +649,7 @@ export function Offboarding({ data, post, busy }: { data: HrData; post: Post; bu
       <div className="columns">
         <section className="card">
           <h3>{o.name} — checklist</h3>
+          {o.limited && <p className="muted">You are receiving matters from {o.name}, whose last day is {shortDate(o.lastWorkingDay)}. Accept each handover on the right.</p>}
           {o.checklist.map((c: any) => <label className="check" key={c.key}><input type="checkbox" checked={c.done} disabled={busy} onChange={() => cmd({ op: "check", key: c.key })} /> {c.label} <small>({c.owner}{c.doneAt ? ` · ${shortDate(c.doneAt)}` : ""})</small></label>)}
           {isAdmin && <div className="inline"><button disabled={busy} onClick={() => cmd({ op: "certificate" })}>Generate certificate of service</button></div>}
         </section>

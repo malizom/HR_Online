@@ -54,6 +54,13 @@ export const LETTER_TEMPLATES = {
   outcome_letter: "Outcome of disciplinary process",
 } as const;
 export type LetterTemplate = keyof typeof LETTER_TEMPLATES;
+/** Letters that only exist inside a confidential case (L2). They are for the person and that case's officers, nobody else. */
+const CASE_LETTERS: LetterTemplate[] = ["hearing_notice", "grievance_acknowledgement", "outcome_letter"];
+async function isCaseOfficerFor(tx: Tx, ctx: Ctx, personId: string) {
+  if (!isAdmin(ctx)) return false;
+  const rows = await tx.select({ id: schema.hrCases.id }).from(schema.hrCases).where(and(eq(schema.hrCases.personId, personId), sql`${ctx.person.id}::uuid = any(${schema.hrCases.officerIds})`));
+  return rows.length > 0;
+}
 
 async function letterBody(tx: Tx, ctx: Ctx, p: Person, template: LetterTemplate, extra: Record<string, string> = {}) {
   const today = longDate(todayIn(ctx.firm.timezone));
@@ -78,7 +85,8 @@ export async function issueLetter(tx: Tx, ctx: Ctx, personId: string, template: 
   const p = await personOr404(tx, personId);
   const { title, body } = await letterBody(tx, ctx, p, template, extra);
   const [l] = await tx.insert(schema.letters).values({ firmId: ctx.firm.id, personId, template, title, body, issuedBy: ctx.person.id, createdBy: ctx.person.id }).returning();
-  await audit(tx, ctx.actor, "letter.issue", "letter", l.id, { personId, template });
+  // The audit trail is open to every HR administrator, so a case letter is recorded without who it is about or what it is.
+  await audit(tx, ctx.actor, "letter.issue", "letter", l.id, CASE_LETTERS.includes(template) ? { template: "case letter" } : { personId, template });
   return l;
 }
 
@@ -86,6 +94,7 @@ export async function generateLetter(ctx: Ctx, raw: unknown) {
   need(isAdmin(ctx));
   const r = z.object({ personId: z.string().uuid(), template: z.enum(Object.keys(LETTER_TEMPLATES) as [LetterTemplate, ...LetterTemplate[]]), extra: z.record(z.string(), z.string()).default({}) }).safeParse(raw);
   if (!r.success) throw new UserError("Choose a person and a letter.");
+  if (CASE_LETTERS.includes(r.data.template)) throw new UserError("That letter is issued from inside an HR case.");
   return withFirm(ctx.firm.id, tx => issueLetter(tx, ctx, r.data.personId, r.data.template, r.data.extra));
 }
 
@@ -93,7 +102,7 @@ export async function getLetter(ctx: Ctx, id: string) {
   return withFirm(ctx.firm.id, async tx => {
     const [l] = await tx.select().from(schema.letters).where(eq(schema.letters.id, id));
     if (!l) throw new UserError("Letter not found.", 404);
-    need(l.personId === ctx.person.id || isAdmin(ctx));
+    need(l.personId === ctx.person.id || (isAdmin(ctx) && (!CASE_LETTERS.includes(l.template as LetterTemplate) || await isCaseOfficerFor(tx, ctx, l.personId))));
     await logAccess(tx, ctx.actor, "letter", l.id, "view");
     return l;
   });
@@ -115,6 +124,7 @@ export async function profile(ctx: Ctx, personId: string, opts: { reveal?: boole
     const [dept] = p.departmentId ? await tx.select().from(schema.departments).where(eq(schema.departments.id, p.departmentId)) : [];
     const today = todayIn(ctx.firm.timezone);
     const seesPrivate = self || admin;
+    const caseOfficer = await isCaseOfficerFor(tx, ctx, p.id);
 
     // Class S (doc 08 §2): owner and HR only; masked unless revealed; every reveal is access-logged.
     let sensitive: Record<string, string> | null = null;
@@ -162,7 +172,7 @@ export async function profile(ctx: Ctx, personId: string, opts: { reveal?: boole
       reviews: reviewsRows.map(({ r, w }) => ({ id: r.id, kind: r.kind, period: r.periodLabel, due: r.dueDate, state: w?.state ?? "", rating: r.rating, outcome: r.outcome })),
       assets: assigned.map(({ a, asset }) => ({ id: a.id, tag: asset.tag, type: asset.type, description: asset.description, assignedAt: a.assignedAt, receipt: !!a.receiptConfirmedAt, returnedAt: a.returnedAt })),
       requests: reqs.filter(({ r }) => seesPrivate || MANAGER_VISIBLE_KINDS.includes(r.kind)).map(({ r, w }) => ({ id: r.id, kind: r.kind, title: r.title, state: w?.state ?? "", created: r.createdAt })),
-      letters: letterRows.map(l => ({ id: l.id, title: l.title, created: l.createdAt })),
+      letters: letterRows.filter(l => self || !CASE_LETTERS.includes(l.template as LetterTemplate) || caseOfficer).map(l => ({ id: l.id, title: l.title, created: l.createdAt })),
       agreements: seesPrivate ? await listAgreements(tx, ctx, p.id) : [], deactivated: !!p.deactivatedAt,
       offboarding: offb[0] ? { id: offb[0].id, type: offb[0].type, lastWorkingDay: offb[0].lastWorkingDay } : null,
       balances: balances.map(b => ({ code: b.code, label: b.label, available: b.available, taken: b.taken, projected: b.projected })),
@@ -488,6 +498,8 @@ export async function reviewAction(ctx: Ctx, id: string, raw: unknown) {
       await tx.update(schema.reviews).set({ milestones: ms, updatedAt: new Date() }).where(eq(schema.reviews.id, rv.id));
       return;
     }
+    if (d.action === "submit_self" && !d.selfAssessment) throw new UserError("Write your self-assessment before submitting it.");
+    if (d.action === "submit_feedback" && (!d.managerFeedback || !d.rating)) throw new UserError("Give your feedback and a rating before submitting.");
     const inst = await getInstance(tx, "review", rv.id);
     if (!inst) throw new UserError("Review not found.", 404);
     await transition(tx, { instance: inst, action: d.action, actor: ctx.actor, actorRole: ctx.person.role, ownerId: rv.personId, comment: d.comment ?? null });
@@ -564,12 +576,21 @@ export async function assetCommand(ctx: Ctx, raw: unknown) {
       return audit(tx, ctx.actor, "asset.create", "asset", a.id, { tag: a.tag });
     }
     if (d.op === "assign") {
+      if (!d.assetId || !d.personId) throw new UserError("Choose the asset and the person.");
+      const [asset] = await tx.select().from(schema.assets).where(eq(schema.assets.id, d.assetId));
+      if (!asset || !asset.isActive) throw new UserError("Asset not found.", 404);
+      const holder = await personOr404(tx, d.personId);
+      if (holder.deactivatedAt) throw new UserError("This person has left; equipment cannot be issued to them.");
+      d.description = asset.description;
       const busy = await tx.select().from(schema.assetAssignments).where(and(eq(schema.assetAssignments.assetId, d.assetId!), isNull(schema.assetAssignments.returnedAt)));
       if (busy.length) throw new UserError("That asset is already assigned — record its return first.");
       const [a] = await tx.insert(schema.assetAssignments).values({ firmId: ctx.firm.id, assetId: d.assetId!, personId: d.personId!, createdBy: ctx.person.id }).returning();
       await enqueue(tx, { firmId: ctx.firm.id, recipientId: d.personId!, templateKey: "asset.assigned", payload: { what: d.description ?? "equipment" }, dedupeKey: `asset:${a.id}` });
       return audit(tx, ctx.actor, "asset.assign", "asset_assignment", a.id, { personId: d.personId });
     }
+    const [open] = d.assignmentId ? await tx.select().from(schema.assetAssignments).where(eq(schema.assetAssignments.id, d.assignmentId)) : [];
+    if (!open) throw new UserError("Assignment not found.", 404);
+    if (open.returnedAt) throw new UserError("This item has already been returned.");
     await tx.update(schema.assetAssignments).set({ returnedAt: new Date(), returnCondition: d.condition ?? null, updatedAt: new Date() }).where(eq(schema.assetAssignments.id, d.assignmentId!));
     await audit(tx, ctx.actor, "asset.return", "asset_assignment", d.assignmentId!, { condition: d.condition });
   });
@@ -601,7 +622,11 @@ export async function caseCommand(ctx: Ctx, raw: unknown) {
     if (d.op === "open") {
       if (!d.personId || !d.kind || !d.summary) throw new UserError("Person, type and summary are required.");
       const n = (await tx.execute(sql`select count(*)::int + 1 as n from hr_cases`)).rows[0] as { n: number };
+      await personOr404(tx, d.personId);
       const officers = [...new Set([ctx.person.id, ...(d.officerIds ?? [])])].filter(o => o !== d.personId);
+      const hrAdmins = new Set((await tx.select({ id: schema.people.id }).from(schema.people).where(and(eq(schema.people.role, "admin"), eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt)))).map(a => a.id));
+      if (!officers.length) throw new UserError("A case about you must be opened by, and assigned to, another HR administrator.");
+      if (officers.some(o => !hrAdmins.has(o))) throw new UserError("Case officers must be active HR administrators.");
       const [c] = await tx.insert(schema.hrCases).values({ firmId: ctx.firm.id, caseNo: `HR-${todayIn(ctx.firm.timezone).slice(0, 4)}-${String(n.n).padStart(3, "0")}`,
         personId: d.personId, kind: d.kind, summary: d.summary, officerIds: officers, createdBy: ctx.person.id }).returning();
       await audit(tx, ctx.actor, "case.open", "hr_case", c.id, { kind: c.kind });
@@ -718,14 +743,19 @@ export async function startOffboarding(ctx: Ctx, raw: unknown) {
   const r = z.object({ personId: z.string().uuid(), type: z.enum(schema.offboardingType.enumValues), noticeDate: ISO, lastWorkingDay: ISO }).safeParse(raw);
   if (!r.success) throw new UserError("Choose the person, type, notice date and last working day.");
   if (r.data.personId === ctx.person.id) throw new UserError("You cannot offboard yourself.");
+  if (r.data.lastWorkingDay < r.data.noticeDate) throw new UserError("The last working day is before the notice date.");
   return withFirm(ctx.firm.id, async tx => {
     const p = await personOr404(tx, r.data.personId);
+    if (p.deactivatedAt) throw new UserError("This person has already left.");
+    const existing = await tx.select({ id: schema.offboardings.id }).from(schema.offboardings).where(eq(schema.offboardings.personId, p.id));
+    if (existing.length && p.employmentStatus === "on_notice") throw new UserError("An offboarding is already open for this person.");
     const open = await tx.select({ a: schema.assetAssignments, asset: schema.assets }).from(schema.assetAssignments)
       .innerJoin(schema.assets, eq(schema.assets.id, schema.assetAssignments.assetId)).where(and(eq(schema.assetAssignments.personId, p.id), isNull(schema.assetAssignments.returnedAt)));
     const checklist: CheckItem[] = [
       { key: "letter", label: "Resignation / termination letter on file", owner: "HR", done: false },
       ...(p.isFeeEarner ? [{ key: "matters", label: "All matters handed over and accepted", owner: "Manager", done: false }] : []),
-      ...open.map(o => ({ key: `asset:${o.a.id}`, label: `Return ${o.asset.tag} — ${o.asset.description}`, owner: "Employee", done: false })),
+      // Ticked by HR when the item is back: ticking it also marks the asset returned in the register.
+      ...open.map(o => ({ key: `asset:${o.a.id}`, label: `Return ${o.asset.tag} — ${o.asset.description}`, owner: "HR", done: false })),
       { key: "access", label: "Microsoft 365, practice-management and building access removed on the last day", owner: "IT", done: false },
       { key: "final_pay", label: "Final pay incl. untaken annual leave (BCEA s40) sent to payroll", owner: "Finance", done: false },
       { key: "certificate", label: "Certificate of service issued (BCEA s42)", owner: "HR", done: false },
@@ -759,12 +789,14 @@ export async function offboardingCommand(ctx: Ctx, id: string, raw: unknown) {
     if (d.op === "check") {
       const item = checklist.find(c => c.key === d.key);
       if (!item) throw new UserError("Item not found.");
-      need(admin || (self && item.owner === "Employee") || (mgr && item.owner === "Manager"));
+      need(admin || (self && item.owner === "Employee" && !item.key.startsWith("asset:")) || (mgr && item.owner === "Manager"));
       item.done = !item.done; item.doneAt = item.done ? now : undefined;
-      if (item.key.startsWith("asset:") && item.done) await tx.update(schema.assetAssignments).set({ returnedAt: new Date() }).where(eq(schema.assetAssignments.id, item.key.slice(6)));
+      if (item.key.startsWith("asset:")) await tx.update(schema.assetAssignments).set({ returnedAt: item.done ? new Date() : null }).where(eq(schema.assetAssignments.id, item.key.slice(6)));
     } else if (d.op === "handover") {
       need(admin || self || mgr);
       if (!d.matterRef || !d.toPersonId) throw new UserError("Matter and receiving colleague are required.");
+      const to = await personOr404(tx, d.toPersonId);
+      if (to.id === o.personId || to.deactivatedAt || to.employmentStatus !== "active") throw new UserError("Choose a colleague who is staying with the firm.");
       handovers.push({ matterRef: d.matterRef, toPersonId: d.toPersonId, notes: d.notes ?? "", accepted: false });
       await enqueue(tx, { firmId: ctx.firm.id, recipientId: d.toPersonId, templateKey: "handover.offboarding", payload: { from: displayName(p), matter: d.matterRef }, dedupeKey: `offb:${o.id}:${d.matterRef}` });
     } else if (d.op === "accept") {
@@ -796,12 +828,18 @@ export async function listOffboardings(tx: Tx, ctx: Ctx) {
   const reports = await directReportIds(tx, ctx.person.id);
   const rows = await tx.select().from(schema.offboardings).orderBy(desc(schema.offboardings.lastWorkingDay));
   return rows.filter(o => isAdmin(ctx) || o.personId === ctx.person.id || reports.includes(o.personId) || (o.handovers as Handover[]).some(h => h.toPersonId === ctx.person.id))
-    .map(o => ({
-      id: o.id, personId: o.personId, name: names.get(o.personId) ?? "", type: o.type, noticeDate: o.noticeDate, lastWorkingDay: o.lastWorkingDay,
-      checklist: o.checklist as CheckItem[], handovers: (o.handovers as Handover[]).map((h, i) => ({ ...h, index: i, to: names.get(h.toPersonId) ?? "" })),
-      exitInterviewDone: !!o.exitInterview, exitInterview: isAdmin(ctx) ? o.exitInterview : null, signedOff: !!o.managerSignedOffAt,
-      progress: Math.round(100 * (o.checklist as CheckItem[]).filter(c => c.done).length / Math.max(1, (o.checklist as CheckItem[]).length)),
-    }));
+    .map(o => {
+      // A colleague who is only receiving a matter sees their own handovers and the last day: not why the person is
+      // leaving, and not the rest of the checklist.
+      const full = isAdmin(ctx) || o.personId === ctx.person.id || reports.includes(o.personId);
+      const handovers = (o.handovers as Handover[]).map((h, i) => ({ ...h, index: i, to: names.get(h.toPersonId) ?? "" })).filter(h => full || h.toPersonId === ctx.person.id);
+      return {
+        id: o.id, personId: o.personId, name: names.get(o.personId) ?? "", type: full ? o.type : "", noticeDate: full ? o.noticeDate : "", lastWorkingDay: o.lastWorkingDay,
+        checklist: full ? o.checklist as CheckItem[] : [], handovers, limited: !full,
+        exitInterviewDone: !!o.exitInterview, exitInterview: isAdmin(ctx) ? o.exitInterview : null, signedOff: !!o.managerSignedOffAt,
+        progress: full ? Math.round(100 * (o.checklist as CheckItem[]).filter(c => c.done).length / Math.max(1, (o.checklist as CheckItem[]).length)) : 0,
+      };
+    });
 }
 
 // =====================================================================================================================
