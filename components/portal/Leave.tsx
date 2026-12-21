@@ -20,10 +20,10 @@ export function BalanceCards({ balances }: { balances: Balance[] }) {
           {b.carriedExpires && <div className="sub">Includes {b.carriedIn} carried · use by {shortDate(b.carriedExpires)}</div>}
           <details>
             <summary>Statement</summary>
-            <table className="grid"><tbody>
+            <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><tbody>
               {b.statement.map((l, i) => <tr key={i}><td>{shortDate(l.date)}</td><td>{KIND_LABEL[l.kind] ?? l.kind}{l.reason && l.reason !== "Accrual" ? <small> · {l.reason}</small> : null}</td><td className="num">{l.days > 0 ? "+" : ""}{Number(l.days).toFixed(2)}</td></tr>)}
               {b.statement.length === 0 && <tr><td colSpan={3}>No entries yet this cycle.</td></tr>}
-            </tbody></table>
+            </tbody></table></div>
             <small>Cycle {shortDate(b.cycleStart)} – {shortDate(b.cycleEnd)}</small>
           </details>
         </div>
@@ -186,7 +186,7 @@ export function MyLeave({ data, post, busy }: { data: HrData; post: Post; busy: 
           <div className="approval" key={l.id}>
             <b>{l.name} · {l.type}</b> <Badge s={l.state === "awaiting_cover" ? "Awaiting cover" : l.cover?.received ? "Handed over" : l.status} />
             <div className="meta"><span>{range(l.start, l.end)}</span><span>{days(l.days)}</span>{l.requestNo && <span>{l.requestNo}</span>}</div>
-            {l.cover!.items.length > 0 && <table className="grid"><tbody>{l.cover!.items.map((i, k) => <tr key={k}><td>{i.matterRef}</td><td>{i.itemType.replace("_", " ")}</td><td>{new Date(i.due).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Johannesburg" })}</td><td>{i.location}</td></tr>)}</tbody></table>}
+            {l.cover!.items.length > 0 && <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><tbody>{l.cover!.items.map((i, k) => <tr key={k}><td>{i.matterRef}</td><td>{i.itemType.replace("_", " ")}</td><td>{new Date(i.due).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Johannesburg" })}</td><td>{i.location}</td></tr>)}</tbody></table></div>}
             <div className="actions">
               {l.actions.includes("accept_cover") && <button className="primary" disabled={busy} onClick={() => post({ action: "decision", id: l.id, status: "accept_cover" })}>Accept cover</button>}
               {l.actions.includes("decline_cover") && <CommentAction label="Decline" busy={busy} onSubmit={c => post({ action: "decision", id: l.id, status: "decline_cover", comment: c })} />}

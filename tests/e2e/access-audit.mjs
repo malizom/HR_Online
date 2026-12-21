@@ -67,6 +67,7 @@ const ADMIN_WRITES = [
   { action: "attendance", personId: sarah, date: "2026-11-02", status: "office" },
   { action: "agreement", personId: sarah, kind: "confidentiality", title: "x", body: "y" },
   { action: "reactivate", id: sarah }, { action: "invite-all" },
+  { action: "department", name: "Shadow department" },
   { action: "retention", class: "employment_record", years: 9 },
   { action: "policy-publish", title: "Fake notice", body: "Not a real notice.", notice: "bcea_rights" }, { action: "review-start", personId: sarah, period: "2026 H2", due: D },
   { action: "delegate", delegatorId: matodzi, delegateId: pieter, start: D, end: D },
@@ -101,6 +102,10 @@ for (const [who, email] of [["staff", "pieter.paralegal@demo.test"], ["manager",
   const st = (await s.get("")).body;
   if ((st.documents ?? []).some(d => d.owner !== S.people.find(p => p.email === email).id)) flag(who, "state lists other people's documents", { status: 200, body: "" });
   if (st.settings || st.dashboard) flag(who, "state includes HR settings/dashboard", { status: 200, body: "" });
+  // The directory everyone may read holds work details only.
+  const personal = (st.directory ?? []).flatMap(d => Object.keys(d)).filter(k => !["id", "name", "title", "department", "email", "reportsToId"].includes(k));
+  if (personal.length) flag(who, `directory exposes ${[...new Set(personal)].join(", ")}`, { status: 200, body: "" });
+  if (who === "reception" && (st.directory ?? []).length) flag(who, "reception was given the staff directory", { status: 200, body: "" });
   const others = (st.leave ?? []).filter(l => l.owner !== S.people.find(p => p.email === email).id && (l.reason || l.reasonPrivate));
   if (who !== "manager" && others.length) flag(who, "state shows other people's leave reasons", { status: 200, body: others[0] });
   console.log(`${who}: ${ADMIN_READS.length} reads, ${ADMIN_WRITES.length} writes checked; people visible ${st.people?.length ?? 0}, leave rows ${st.leave?.length ?? 0}`);

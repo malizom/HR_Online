@@ -108,6 +108,51 @@ async function assertPerson(tx: Tx, id: string) {
   if (!p) throw new UserError("The selected manager does not exist.");
 }
 
+/**
+ * The staff directory everyone may read (doc 06 §2): who works here, their role, department, work email and who they
+ * report to. Nothing personal: no phone numbers, start dates, employee numbers or status. People still onboarding and
+ * people who have left are not listed.
+ */
+export async function directory(tx: Tx) {
+  const depts = new Map((await tx.select().from(schema.departments)).map(d => [d.id, d.name]));
+  const rows = await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt), eq(schema.people.onboardingStatus, "complete")))
+    .orderBy(asc(schema.people.lastName), asc(schema.people.firstName));
+  const today = new Date().toISOString().slice(0, 10);
+  return rows.filter(p => p.role !== "viewer" && (!p.startDate || p.startDate <= today))
+    .map(p => ({ id: p.id, name: displayName(p), title: p.jobTitle ?? "", department: depts.get(p.departmentId ?? "") ?? "", email: p.workEmail, reportsToId: p.reportsToId }));
+}
+
+/** Settings: every department, including ones no longer in use. */
+export async function allDepartments(tx: Tx) {
+  const rows = await tx.select().from(schema.departments).orderBy(asc(schema.departments.name));
+  const people = await tx.select({ d: schema.people.departmentId }).from(schema.people).where(isNull(schema.people.deactivatedAt));
+  return rows.map(d => ({ id: d.id, name: d.name, isActive: d.isActive, people: people.filter(p => p.d === d.id).length }));
+}
+
+/** Settings: add, rename, retire or bring back a department. A department with people in it cannot be retired. */
+export async function saveDepartment(ctx: Ctx, raw: unknown) {
+  if (ctx.person.role !== "admin") throw new UserError("Not allowed.", 403);
+  const r = z.object({ id: z.string().uuid().optional(), name: z.string().trim().min(2).max(60), isActive: z.boolean().default(true) }).safeParse(raw);
+  if (!r.success) throw new UserError("Give the department a name of 2 to 60 characters.");
+  await withFirm(ctx.firm.id, async tx => {
+    const all = await tx.select().from(schema.departments);
+    if (all.some(d => d.id !== r.data.id && d.name.toLowerCase() === r.data.name.toLowerCase())) throw new UserError("There is already a department with that name.");
+    if (!r.data.id) {
+      const [d] = await tx.insert(schema.departments).values({ firmId: ctx.firm.id, name: r.data.name }).returning();
+      await audit(tx, ctx.actor, "department.add", "department", d.id, { name: d.name });
+      return;
+    }
+    const before = all.find(d => d.id === r.data.id);
+    if (!before) throw new UserError("Department not found.", 404);
+    if (!r.data.isActive) {
+      const inIt = await tx.select({ id: schema.people.id }).from(schema.people).where(and(eq(schema.people.departmentId, before.id), isNull(schema.people.deactivatedAt)));
+      if (inIt.length) throw new UserError(`${inIt.length} ${inIt.length === 1 ? "person is" : "people are"} still in ${before.name}. Move them to another department first.`);
+    }
+    await tx.update(schema.departments).set({ name: r.data.name, isActive: r.data.isActive, updatedAt: new Date() }).where(eq(schema.departments.id, before.id));
+    await audit(tx, ctx.actor, "department.update", "department", before.id, { name: r.data.name, isActive: r.data.isActive });
+  });
+}
+
 export async function listDepartments(tx: Tx) {
   return tx.select({ id: schema.departments.id, name: schema.departments.name }).from(schema.departments)
     .where(eq(schema.departments.isActive, true)).orderBy(asc(schema.departments.name));

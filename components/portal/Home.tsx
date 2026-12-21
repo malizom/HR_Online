@@ -84,7 +84,7 @@ export function Profile({ data, post, busy }: { data: HrData; post: Post; busy: 
         {data.acknowledgements.map(a => (
           <div key={a.id} style={{ marginBottom: 18 }}>
             <div className="sectiontitle"><h3>{a.title}</h3><Badge s={a.acknowledgedAt ? "Acknowledged" : "Not acknowledged"} /></div>
-            <div className="particulars">{a.text}</div>
+            <div className="particulars" tabIndex={0} role="region" aria-label="Document text">{a.text}</div>
             {a.acknowledgedAt ? <p className="muted-inline">Acknowledged {new Date(a.acknowledgedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })}.</p>
               : <div className="formfooter"><span>Issued {shortDate(a.issuedAt)}. Acknowledging records that you received and read it.</span>
                   <button className="primary" disabled={busy} onClick={() => post({ action: "acknowledge", id: a.id })}>I have read and received this</button></div>}
@@ -174,5 +174,38 @@ export function TeamCalendar({ data }: { data: HrData }) {
       ))}
       {cal.length === 0 && <div className="empty"><CalendarDays size={35} /><h3>A clear calendar, for now.</h3><p>Approved leave will appear here.</p></div>}
     </div>
+  </>);
+}
+
+/** Doc 06 §2: the staff directory and organogram, read-only, for everyone who is not HR. */
+export function Directory({ data }: { data: HrData }) {
+  const [tab, setTab] = useState("Directory");
+  const [q, setQ] = useState("");
+  const [dept, setDept] = useState("");
+  const people = data.directory;
+  const depts = [...new Set(people.map(p => p.department).filter(Boolean))].sort();
+  const list = people.filter(p => `${p.name} ${p.title} ${p.department}`.toLowerCase().includes(q.trim().toLowerCase()) && (!dept || p.department === dept));
+  const byId = new Map(people.map(p => [p.id, p]));
+  const kids = (id: string | null) => people.filter(p => (p.reportsToId && byId.has(p.reportsToId) ? p.reportsToId : null) === id);
+  const tree = (id: string | null, depth: number): React.ReactNode => {
+    const rows = kids(id);
+    if (!rows.length || depth > 12) return null;
+    return <ul className={"tree" + (id === null ? " root" : "")}>{rows.map(p => <li key={p.id}><div className="node"><b>{p.name}</b><small>{p.title}</small></div>{tree(p.id, depth + 1)}</li>)}</ul>;
+  };
+  return (<>
+    <div className="tabs" role="tablist">{["Directory", "Organogram"].map(t => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
+    {tab === "Directory" && (
+      <div className="card">
+        <div className="formgrid">
+          <label>Search<input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Name, role or department" /></label>
+          <label>Department<select value={dept} onChange={e => setDept(e.target.value)}><option value="">All departments</option>{depts.map(d => <option key={d}>{d}</option>)}</select></label>
+        </div>
+        <p className="muted" aria-live="polite">{list.length} {list.length === 1 ? "person" : "people"}</p>
+        {list.length === 0 ? <p className="empty">Nobody matches that. Try a shorter search or another department.</p>
+          : list.map(p => <div className="listrow dirrow" key={p.id}><div className="avatar small" aria-hidden="true">{p.name.slice(0, 1)}</div>
+            <span className="grow"><b>{p.name}</b><br /><small>{[p.title, p.department].filter(Boolean).join(" · ")}{p.reportsToId && byId.has(p.reportsToId) ? ` · reports to ${byId.get(p.reportsToId)!.name}` : ""}</small></span>
+            <a href={`mailto:${p.email}`}>{p.email}</a></div>)}
+      </div>)}
+    {tab === "Organogram" && <div className="card"><p className="muted">Who reports to whom. Leave requests go to the person you report to.</p>{people.length ? tree(null, 0) : <p className="empty">The organogram appears once staff have been added.</p>}</div>}
   </>);
 }

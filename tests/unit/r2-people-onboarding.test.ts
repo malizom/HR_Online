@@ -145,3 +145,33 @@ describe("global search (R4)", () => {
     await expect(run("staff", "d")).rejects.toThrow(/two letters/);
   });
 });
+
+describe("design doc 06: directory for everyone, departments in settings", () => {
+  it("the directory shows who works here and nothing personal", async () => {
+    const { directory } = await import("@/modules/people");
+    const rows = await withFirm(firmId, tx => directory(tx));
+    const names = rows.map(r => r.name);
+    expect(names).toEqual(expect.arrayContaining(["Zinhle Dlamini", "Kagiso Colleague", "Mpho Manager"]));
+    expect(names).not.toContain("Lerato Leaver");            // has left
+    expect(names).not.toContain("Rea Reception");            // calendar viewer account
+    expect(Object.keys(rows[0]).sort()).toEqual(["department", "email", "id", "name", "reportsToId", "title"]);
+    const { navFor } = await import("@/modules/permissions");
+    expect(navFor({ role: "staff", isManager: false, onboardingComplete: true } as never)).toContain("Directory");
+    expect(navFor({ role: "admin", isManager: false, onboardingComplete: true } as never)).not.toContain("Directory");
+    expect(navFor({ role: "viewer", isManager: false, onboardingComplete: true } as never)).toEqual(["Team calendar", "Roster"]);
+  });
+  it("HR can add, rename and retire a department, but not one with people in it or a duplicate name", async () => {
+    const { allDepartments, saveDepartment } = await import("@/modules/people");
+    const list = () => withFirm(firmId, tx => allDepartments(tx));
+    await saveDepartment(await ctxFor("admin"), { name: "Tax" });
+    await expect(saveDepartment(await ctxFor("admin"), { name: "tax" })).rejects.toThrow(/already a department/);
+    await expect(saveDepartment(await ctxFor("staff"), { name: "Mine" })).rejects.toThrow(/Not allowed/);
+    const tax = (await list()).find(d => d.name === "Tax")!;
+    await saveDepartment(await ctxFor("admin"), { id: tax.id, name: "Tax and Estates", isActive: true });
+    await withFirm(firmId, tx => tx.update(schema.people).set({ departmentId: tax.id }).where(eq(schema.people.id, ids.staff)));
+    await expect(saveDepartment(await ctxFor("admin"), { id: tax.id, name: "Tax and Estates", isActive: false })).rejects.toThrow(/1 person is still in Tax and Estates/);
+    await withFirm(firmId, tx => tx.update(schema.people).set({ departmentId: null }).where(eq(schema.people.id, ids.staff)));
+    await saveDepartment(await ctxFor("admin"), { id: tax.id, name: "Tax and Estates", isActive: false });
+    expect((await list()).find(d => d.id === tax.id)).toMatchObject({ name: "Tax and Estates", isActive: false, people: 0 });
+  });
+});
