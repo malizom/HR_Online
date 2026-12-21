@@ -1,6 +1,7 @@
 // Onboarding submit/complete through the workflow engine (doc 02 §4, ADR-07).
 import { createProbation } from "../hr";
 import { accruePerson, todayIn } from "../leave";
+import { addDays, addMonths } from "../leave/engine";
 import { and, eq, isNull, ne } from "drizzle-orm";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { UserError } from "@/lib/storage";
@@ -55,7 +56,9 @@ export async function completeOnboarding(ctx: Ctx, personId: string) {
       .where(eq(schema.people.id, p.id)).returning();
     await accruePerson(tx, ctx.firm.id, done, today);
     // H1: probation tracking starts at completion for new permanent and fixed-term staff.
-    if (["permanent", "fixed_term"].includes(done.employmentType)) await createProbation(tx, ctx, done);
+    // Not for existing staff brought in at go-live, whose probation ended long ago: only while the period is still running.
+    const probationEnd = done.probationEndDate ?? addDays(addMonths(done.startDate ?? today, 3), -1);
+    if (["permanent", "fixed_term"].includes(done.employmentType) && probationEnd >= today) await createProbation(tx, ctx, done);
     await tx.insert(schema.employmentEvents).values({ firmId: ctx.firm.id, personId: done.id, kind: "hire", effectiveDate: done.startDate ?? today,
       summary: `Joined as ${done.jobTitle ?? "employee"}`, createdBy: ctx.person.id });
     await tx.update(schema.onboardingChecklists).set({ completedAt: new Date(), completedBy: ctx.person.id }).where(eq(schema.onboardingChecklists.personId, p.id));

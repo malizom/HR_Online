@@ -38,6 +38,8 @@ const fail = (e: unknown) => {
   const code = (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
   if (code === "22P02") return NextResponse.json({ error: "Not found." }, { status: 404 });
   // An impossible date (31 February) that slipped past a form check is the person's to fix, not a server fault.
+  // A reference to a person or record that does not exist (or no longer does).
+  if (code === "23503") return NextResponse.json({ error: "That person or record could not be found." }, { status: 404 });
   if (code === "22007" || code === "22008") return NextResponse.json({ error: "Check the dates and try again." }, { status: 400 });
   console.error(e);
   return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });

@@ -568,13 +568,14 @@ function CredentialsBody({ reg, filter, setFilter, data, post, busy, load }: { r
     </div>
     <div className="columns">
       <section className="card"><h3>CPD hours this year (admitted attorneys)</h3>
-        {reg.cpd.map((c: any) => <div className="listrow" key={c.personId}><span className="grow">{c.name}</span><b>{c.hours}</b><small>hours</small></div>)}</section>
+        {reg.cpd.map((c: any) => <div className="listrow" key={c.personId}><span className="grow">{c.name}{c.unverifiedHours > 0 && <small> · {c.unverifiedHours} awaiting verification</small>}</span><b>{c.hours}</b><small>hours</small></div>)}</section>
       <section className="card"><h3>Candidate attorneys</h3>
         {reg.candidateAttorneys.map((ca: any) => <div key={ca.personId}><b>{ca.name}</b>{ca.items.length === 0 ? <p className="muted">Nothing recorded.</p>
           : ca.items.map((i: any) => <div className="listrow" key={i.id}><span className="grow">{i.title}</span><small>{i.details?.result || i.details?.status || shortDate(i.issuedOn)}</small></div>)}</div>)}
         <h3>FICA / RMCP training</h3>
         <p>{reg.fica.filter((f: any) => !f.done).map((f: any) => f.name).join(", ") || "Everyone is up to date."}</p>
         {reg.fica.some((f: any) => !f.done) && <small className="muted">Not yet trained (above).</small>}
+        {reg.fica.some((f: any) => f.awaitingVerification) && <p><small className="muted">Recorded by the person and awaiting your verification: {reg.fica.filter((f: any) => f.awaitingVerification).map((f: any) => f.name).join(", ")}.</small></p>}
       </section>
     </div>
     <div className="card"><h3>Record a credential for someone</h3>
