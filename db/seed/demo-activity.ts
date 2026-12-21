@@ -6,7 +6,7 @@
 import { eq } from "drizzle-orm";
 import { platformDb, schema, withFirm } from "@/lib/db";
 import type { Ctx } from "@/modules/identity/actor";
-import { accrueAll, decideLeave, requestLeave, rebuildBalances, todayIn } from "@/modules/leave";
+import { accrueAll, decideLeave, previewLeave, requestLeave, rebuildBalances, todayIn } from "@/modules/leave";
 import { acknowledge, issueParticulars } from "@/modules/admin";
 import { putBytes } from "@/lib/storage";
 import { addDays, weekday } from "@/modules/leave/engine";
@@ -55,7 +55,10 @@ export async function seedDemoActivity(firmId: string) {
   await decideLeave(ctx("Eduan"), sick.id, "approve");
   const fam = await requestLeave(ctx("Tamlyn"), { personId: by("Sarah").id, type: "family", start: addDays(monday(-5), 4), end: addDays(monday(-5), 4), reason: "Child ill" }, URL);
   await decideLeave(ctx("Robyn"), fam.id, "approve");
-  await requestLeave(ctx("Tamlyn"), { personId: by("Sarah").id, type: "sick", start: monday(-1), end: addDays(monday(-1), 2) }, URL);
+  // Three working days of sick leave, so a certificate is required (BCEA s23): extend past any public holiday or closure.
+  let sickEnd = addDays(monday(-1), 2);
+  for (let i = 0; i < 7 && (await previewLeave(ctx("Tamlyn"), { personId: by("Sarah").id, type: "sick", start: monday(-1), end: sickEnd })).total < 3; i++) sickEnd = addDays(sickEnd, 1);
+  await requestLeave(ctx("Tamlyn"), { personId: by("Sarah").id, type: "sick", start: monday(-1), end: sickEnd }, URL);
 
   // Upcoming: approved with cover (on the calendar), pending approval, awaiting cover.
   const eduan = await requestLeave(ctx("Eduan"), {
