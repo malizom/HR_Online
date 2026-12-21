@@ -51,6 +51,7 @@ export function navFor(who: Who & { onboardingComplete: boolean }) {
   items.push("My leave");
   if (who.isManager || who.role === "admin") items.push("Approvals");
   items.push("Requests", "Team calendar");
+  if (!can(who, "people.manage")) items.push("Directory");   // doc 06 §2: staff and managers read the directory and organogram
   if (can(who, "roster.view")) items.push("Roster");
   items.push("My profile", "Policies", "Performance");
   if (can(who, "people.manage")) items.push("People", "Documents to review", "Credentials", "Assets", "Offboarding", "HR cases", "Announcements");

@@ -10,6 +10,7 @@ import type { Ctx } from "../identity/actor";
 import { displayName } from "../people";
 import { listCategories, listDocuments } from "../documents";
 import { listLeave } from "../leave";
+import { longDate } from "../leave/engine";
 import * as hr from "../hr";
 
 export interface SearchHit { id: string; title: string; detail: string; page: string; personId?: string }
@@ -31,7 +32,7 @@ export async function search(ctx: Ctx, rawQuery: unknown) {
       .filter(p => isAdmin || p.onboardingStatus === "complete")
       .filter(p => hit(displayName(p), p.jobTitle, depts.get(p.departmentId ?? ""), p.workEmail, isAdmin ? p.employeeNo : ""))
       .slice(0, LIMIT).map(p => ({ id: p.id, title: displayName(p), detail: [p.jobTitle, depts.get(p.departmentId ?? ""), p.deactivatedAt ? "Left the firm" : ""].filter(Boolean).join(" · "),
-        page: isAdmin ? "People" : p.id === ctx.person.id ? "My profile" : "", personId: p.id }));
+        page: isAdmin ? "People" : isViewer ? "" : p.id === ctx.person.id ? "My profile" : "Directory", personId: p.id }));
     if (isViewer) return { query: q, people, documents: [] as SearchHit[], requests: [] as SearchHit[] };
 
     // Documents: a person's own; HR's search covers everyone's. Superseded copies are left out.
@@ -45,7 +46,7 @@ export async function search(ctx: Ctx, rawQuery: unknown) {
     const staffRequests: SearchHit[] = (await hr.listRequests(tx, ctx)).filter(r => hit(r.title, r.kindLabel, r.name))
       .map(r => ({ id: r.id, title: r.title || r.kindLabel, detail: [r.kindLabel, r.owner !== ctx.person.id ? r.name : "", r.state.replace(/_/g, " ")].filter(Boolean).join(" · "), page: "Requests", personId: r.owner }));
     const leave: SearchHit[] = (await listLeave(tx, ctx)).filter(l => hit(l.type, l.name, l.start, l.end, "leave"))
-      .map(l => ({ id: l.id, title: `${l.type}: ${l.start} to ${l.end}`, detail: [l.owner !== ctx.person.id ? l.name : "", String(l.status ?? "")].filter(Boolean).join(" · "), page: l.owner === ctx.person.id ? "My leave" : "Approvals", personId: l.owner }));
+      .map(l => ({ id: l.id, title: `${l.type}: ${l.start === l.end ? longDate(l.start) : `${longDate(l.start)} to ${longDate(l.end)}`}`, detail: [l.owner !== ctx.person.id ? l.name : "", String(l.status ?? "")].filter(Boolean).join(" · "), page: l.owner === ctx.person.id ? "My leave" : "Approvals", personId: l.owner }));
     return { query: q, people, documents, requests: [...staffRequests, ...leave].slice(0, LIMIT) };
   });
 }

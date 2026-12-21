@@ -32,6 +32,8 @@ export type HrData = {
   balances: Balance[]; holidays: { date: string; name: string }[]; closures: { name: string; start: string; end: string }[];
   acknowledgements: { id: string; title: string; issuedAt: string; acknowledgedAt: string | null; text: string }[];
   delegations: { id: string; delegatorId: string; delegateId: string; start: string; end: string }[];
+  directory: { id: string; name: string; title: string; department: string; email: string; reportsToId: string | null }[];
+  allDepartments: { id: string; name: string; isActive: boolean; people: number }[];
   dashboard: Record<string, any> | null; team: { approvalsWaiting: number; oldestDays: number; teamAwayThisWeek: number; teamSize: number } | null;
   demo?: boolean; settings: any; emergencyContact: { name: string; relationship: string; phone: string } | null;
   // Later releases (R2/R3)
@@ -48,7 +50,13 @@ export const RELEASE: Record<string, "R2" | "R3"> = {
 };
 export function Rel({ r }: { r?: string }) { return r ? <span className="rel" title={`Planned for release ${r.slice(1)} — shown in the demo`}>{r}</span> : null; }
 
-export const get = async (q: string) => { const r = await fetch(`/api/hr?${q}`); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
+export const get = async (q: string) => {
+  const r = await fetch(`/api/hr?${q}`);
+  if (r.status === 401) { window.location.assign("/signin?expired=1"); throw new Error("You have been signed out."); }
+  const j = await r.json().catch(() => ({ error: "The portal could not be reached. Check your connection and try again." }));
+  if (!r.ok) throw new Error(j.error ?? "Something went wrong. Please try again.");
+  return j;
+};
 export const STATE_LABEL: Record<string, string> = {
   pending_approval: "Pending", pending_manager: "With manager", pending_hr: "With HR", approved: "Approved", declined: "Declined", cancelled: "Cancelled", paid: "Paid",
   open: "Open", in_progress: "In progress", completed: "Complete", self_assessment: "Self-assessment", manager_review: "Manager review", employee_ack: "To acknowledge",
@@ -59,7 +67,7 @@ export const ACTION_LABEL: Record<string, string> = {
   submit_self: "Submit self-assessment", submit_feedback: "Submit feedback", acknowledge: "Acknowledge", confirm: "Confirm appointment", extend: "Extend probation", terminate: "End employment",
 };
 
-export type Post = (body: FormData | Record<string, unknown>, opts?: { reload?: boolean }) => Promise<any>;
+export type Post = (body: FormData | Record<string, unknown>, opts?: { reload?: boolean; showError?: boolean }) => Promise<any>;
 
 const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

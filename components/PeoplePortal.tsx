@@ -12,18 +12,18 @@ import { Announcements, Assets, Cases, Credentials, Offboarding, Performance, Po
 import { Badge, RELEASE, Rel, type HrData } from "./portal/shared";
 import { GlobalSearch } from "./portal/Search";
 import { Approvals, MyLeave } from "./portal/Leave";
-import { Home, Profile, TeamCalendar } from "./portal/Home";
+import { Directory, Home, Profile, TeamCalendar } from "./portal/Home";
 import { Audit, DocumentReview, People, Reports, Settings } from "./portal/Admin";
 
 const ICONS: Record<string, any> = {
   Home: LayoutDashboard, Onboarding: UserRoundPlus, "My leave": Clock, Approvals: CheckSquare, "Team calendar": CalendarDays,
   "My profile": UserRound, People: Users, "Documents to review": FolderCheck, Reports: BarChart3, Settings: SettingsIcon, Audit: History,
   Requests: ClipboardList, Roster: Briefcase, Policies: BookOpen, Performance: TrendingUp, Credentials: Award, Assets: Laptop, Offboarding: DoorOpen,
-  "HR cases": Lock, Announcements: Megaphone,
+  "HR cases": Lock, Announcements: Megaphone, Directory: Users,
 };
 const SUBTITLE: Record<string, string> = {
   Home: "Your people, at a glance.", "My leave": "Balances, requests and cover — all in one place.", Approvals: "Everything you need to decide, on one card.",
-  "Team calendar": "Plan with confidence. See who’s away and what’s coming up.", "My profile": "Your details, emergency contact and documents to acknowledge.",
+  "Team calendar": "Plan with confidence. See who’s away and what’s coming up.", Directory: "Who works here and who reports to whom.", "My profile": "Your details, emergency contact and documents to acknowledge.",
   People: "Directory, organogram and each person’s file.", "Documents to review": "Verify or return staff documents.", Reports: "Leave, balances, headcount and the payroll export.",
   Settings: "Policies, holidays, closures, approval routes and branding.", Audit: "Who did what, and when.",
   Requests: "Remote and court days, overtime, expenses, training, letters and HR questions.", Roster: "Who is in the office, remote, at court or away.",
@@ -35,6 +35,7 @@ const SUBTITLE: Record<string, string> = {
 export default function PeoplePortal() {
   const [data, setData] = useState<HrData | null>(null);
   const [page, setPage] = useState("Home");
+  const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(1);
@@ -57,9 +58,11 @@ export default function PeoplePortal() {
     return () => { window.removeEventListener("pointerdown", renew); window.removeEventListener("keydown", renew); };
   }, []);
 
-  /** POST an action. `reload: false` = quiet call (previews): returns { error } instead of showing a banner and does not refresh. */
-  async function post(body: FormData | Record<string, unknown>, opts: { reload?: boolean } = {}) {
-    const quiet = opts.reload === false;
+  /** POST an action. `reload: false` = no refresh afterwards; on its own it is also silent and returns { error } (see showError). */
+  async function post(body: FormData | Record<string, unknown>, opts: { reload?: boolean; showError?: boolean } = {}) {
+    // `showError` is for actions a person pressed a button for but that need no reload (reports, exports): a failure
+    // still shows the banner. Without it, a no-reload call is silent (live previews, search-as-you-type).
+    const noReload = opts.reload === false, quiet = noReload && !opts.showError;
     if (!quiet) { setBusy(true); setError(""); }
     try {
       const r = await fetch("/api/hr", {
@@ -70,7 +73,7 @@ export default function PeoplePortal() {
       if (r.status === 401) { window.location.assign("/signin?expired=1"); return false; }
       const j = await r.json();
       if (!r.ok) { if (quiet) return { error: j.error }; throw new Error(j.error); }
-      if (!quiet) await load();
+      if (!noReload) await load();
       return j.ok === true && Object.keys(j).length === 1 ? true : j;
     } catch (e: any) { setError(e.message); window.scrollTo({ top: 0, behavior: "smooth" }); return false; }
     finally { if (!quiet) setBusy(false); }
@@ -99,10 +102,11 @@ export default function PeoplePortal() {
       {/* ---------- Sidebar ---------- */}
       <aside>
         <div className="brand"><Scale size={31} /><div>{firmName.split(" ")[0].toUpperCase()}<span>{firmName.split(" ").slice(1).join(" ").toUpperCase()}</span></div></div>
+        <button type="button" className="menutoggle" aria-expanded={menuOpen} aria-controls="mainnav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? "Close menu" : `Menu: ${page}`}</button>
         <div className="workspace">PEOPLE &amp; CULTURE</div>
-        <nav>
+        <nav id="mainnav" aria-label="Main" className={menuOpen ? "open" : ""}>
           {nav.map(([name, Icon]) => (
-            <button key={name} className={page === name ? "active" : ""} onClick={() => { setPage(name); setError(""); }}>
+            <button key={name} className={page === name ? "active" : ""} aria-current={page === name ? "page" : undefined} onClick={() => { setPage(name); setError(""); setMenuOpen(false); }}>
               <Icon size={18} />{name}<Rel r={RELEASE[name]} />{name === "Onboarding" && me?.status !== "Complete" && <span className="dot" />}{name === "Approvals" && approvalsWaiting > 0 && <span className="badge amber">{approvalsWaiting}</span>}
             </button>
           ))}
@@ -119,7 +123,7 @@ export default function PeoplePortal() {
         <header>
           <span>Workspace <ChevronRight size={14} /> <b>{page}</b></span>
           {data && <GlobalSearch post={post} go={p => { if (data.nav.includes(p)) { setPage(p); setError(""); } }} />}
-          <div><span className="private"><ShieldCheck size={14} /> Private workspace</span><div className="avatar small">M</div></div>
+          <div><span className="private"><ShieldCheck size={14} /> Private workspace</span><div className="avatar small" aria-hidden="true">{me?.name?.slice(0, 1) || "M"}</div></div>
         </header>
 
         <main>
@@ -247,6 +251,7 @@ export default function PeoplePortal() {
             {page === "Approvals" && <Approvals data={data} post={post} busy={busy} />}
             {page === "Team calendar" && <TeamCalendar data={data} />}
             {page === "My profile" && <Profile data={data} post={post} busy={busy} />}
+            {page === "Directory" && <Directory data={data} />}
             {page === "People" && <People data={data} post={post} busy={busy} openAdd={() => setShowAdd(true)} />}
             {page === "Documents to review" && <DocumentReview data={data} post={post} busy={busy} />}
             {page === "Reports" && <Reports data={data} post={post} busy={busy} />}

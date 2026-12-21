@@ -4,9 +4,8 @@ import { Fragment, useEffect, useState } from "react";
 import { Download, FolderCheck, Upload, X } from "lucide-react";
 import { Delegation } from "./Leave";
 import { EmployeeProfile, PayrollChanges, PayrollInputs } from "./Hr";
-import { Badge, KIND_LABEL, days, download, longDate, nameOf, range, shortDate, type HrData, type Person, type Post } from "./shared";
+import { get, Badge, KIND_LABEL, days, download, longDate, nameOf, range, shortDate, type HrData, type Person, type Post } from "./shared";
 
-const get = async (q: string) => { const r = await fetch(`/api/hr?${q}`); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
 const PATTERNS: [string, number[]][] = [["Mon–Fri", [1, 2, 3, 4, 5]], ["Mon–Thu", [1, 2, 3, 4]], ["Mon–Wed", [1, 2, 3]], ["Tue–Fri", [2, 3, 4, 5]]];
 
 function Organogram({ people, open }: { people: Person[]; open: (id: string) => void }) {
@@ -66,9 +65,9 @@ function PersonPanel({ id, data, post, busy, close, embedded }: { id: string; da
 
         <div className="card">
           <h3>Leave balances</h3>
-          <table className="grid"><thead><tr><th>Type</th><th className="num">Available</th><th className="num">Taken</th><th className="num">By cycle end</th></tr></thead>
-            <tbody>{f.balances.map((b: any) => <tr key={b.code}><td>{b.label}</td><td className="num">{b.available}</td><td className="num">{b.taken}</td><td className="num">{b.projected}</td></tr>)}</tbody></table>
-          {f.balances[0] && <details><summary>Annual leave statement</summary><table className="grid"><tbody>{f.balances[0].statement.map((l: any, i: number) => <tr key={i}><td>{shortDate(l.date)}</td><td>{KIND_LABEL[l.kind] ?? l.kind}</td><td className="num">{Number(l.days).toFixed(2)}</td></tr>)}</tbody></table></details>}
+          <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Type</th><th className="num">Available</th><th className="num">Taken</th><th className="num">By cycle end</th></tr></thead>
+            <tbody>{f.balances.map((b: any) => <tr key={b.code}><td>{b.label}</td><td className="num">{b.available}</td><td className="num">{b.taken}</td><td className="num">{b.projected}</td></tr>)}</tbody></table></div>
+          {f.balances[0] && <details><summary>Annual leave statement</summary><div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><tbody>{f.balances[0].statement.map((l: any, i: number) => <tr key={i}><td>{shortDate(l.date)}</td><td>{KIND_LABEL[l.kind] ?? l.kind}</td><td className="num">{Number(l.days).toFixed(2)}</td></tr>)}</tbody></table></div></details>}
         </div>
 
         <div className="card">
@@ -118,7 +117,7 @@ function Imports({ post, busy }: { post: Post; busy: boolean }) {
         : <p className="okline">{rep.applied ? `Applied ${rep.applied} rows.` : `All ${rep.rows} rows are valid.`}</p>)}
       <h3>Invitations</h3>
       <p className="muted">Importing staff does not email anyone. When you are ready for people to sign in, send the invitations. People already invited are not emailed again.</p>
-      <button disabled={busy} onClick={async () => { const r = await post({ action: "invite-all" }, { reload: false }); if (r && !r.error) setInvited(r); }}>Send invitations</button>
+      <button disabled={busy} onClick={async () => { const r = await post({ action: "invite-all" }, { reload: false, showError: true }); if (r && !r.error) setInvited(r); }}>Send invitations</button>
       {invited && <p className="okline">{invited.invited ? `Invitation sent to ${invited.invited} ${invited.invited === 1 ? "person" : "people"}.` : "Nobody is waiting for an invitation."}{invited.alreadyInvited ? ` ${invited.alreadyInvited} had already been invited.` : ""}</p>}
     </div>
   );
@@ -200,17 +199,17 @@ export function Reports({ data, post, busy }: { data: HrData; post: Post; busy: 
     {r && (<>
       <div className="card spaced">
         <div className="sectiontitle"><h2>Leave taken by month (working days)</h2><button onClick={() => download(`leave-by-month-${year}.csv`, toCsv(r.byMonth))}><Download size={14} /> CSV</button></div>
-        <div className="tablewrap"><table className="grid"><thead><tr><th>Type</th>{MONTHS.map(m => <th key={m} className="num">{m}</th>)}<th className="num">Total</th></tr></thead>
+        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Type</th>{MONTHS.map(m => <th key={m} className="num">{m}</th>)}<th className="num">Total</th></tr></thead>
           <tbody>{types.map(t => <tr key={t}><td>{t}</td>{MONTHS.map((_, i) => <td key={i} className="num">{cell(t, i + 1) || ""}</td>)}<td className="num"><b>{MONTHS.reduce((s, _, i) => s + cell(t, i + 1), 0)}</b></td></tr>)}
             {types.length === 0 && <tr><td colSpan={14}>No approved leave in {year}.</td></tr>}</tbody></table></div>
       </div>
       <div className="card spaced">
         <div className="sectiontitle"><h2>Balances today</h2><button onClick={() => download(`balances-${data.today}.csv`, toCsv(r.balances.map(({ personId, ...x }: any) => x)))}><Download size={14} /> CSV</button></div>
-        <div className="tablewrap"><table className="grid"><thead><tr><th>Person</th><th className="num">Annual now</th><th className="num">Annual by cycle end</th><th className="num">Sick</th><th className="num">Family</th></tr></thead>
+        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Person</th><th className="num">Annual now</th><th className="num">Annual by cycle end</th><th className="num">Sick</th><th className="num">Family</th></tr></thead>
           <tbody>{r.balances.map((b: any) => <tr key={b.personId}><td>{b.name}</td><td className="num">{b.annual ?? "—"}</td><td className="num">{b.annualProjected ?? "—"}</td><td className="num">{b.sick ?? "—"}</td><td className="num">{b.family ?? "—"}</td></tr>)}</tbody></table></div>
       </div>
       {r.scope === "firm" && <div className="columns">
-        <div className="card"><h3>Headcount by department</h3>{r.headcount.map((h: any) => <div className="listrow" key={h.department}><span className="grow">{h.department}</span><b>{h.count}</b></div>)}</div>
+        <div className="card"><h3>Headcount by department</h3>{r.headcount.length === 0 && <p className="empty">Nobody has completed onboarding yet.</p>}{r.headcount.map((h: any) => <div className="listrow" key={h.department}><span className="grow">{h.department}</span><b>{h.count}</b></div>)}</div>
         <div className="card"><h3>Onboarding</h3>{r.onboarding.map((o: any) => <div className="listrow" key={o.status}><span className="grow">{o.status.replace("_", " ")}</span><b>{o.count}</b></div>)}</div>
       </div>}
     </>)}
@@ -218,7 +217,7 @@ export function Reports({ data, post, busy }: { data: HrData; post: Post; busy: 
       <div className="card spaced">
         <h2>Payroll leave export (Sage)</h2>
         <p className="muted">One row per approved request in the period, keyed on employee number. Leave cancelled after approval appears as a negative row.</p>
-        <form className="inline" onSubmit={async e => { e.preventDefault(); const fd = Object.fromEntries(new FormData(e.currentTarget)); const res = await post({ action: "payroll", ...fd }, { reload: false }); if (res?.csv) download(res.fileName, res.csv); }}>
+        <form className="inline" onSubmit={async e => { e.preventDefault(); const fd = Object.fromEntries(new FormData(e.currentTarget)); const res = await post({ action: "payroll", ...fd }, { reload: false, showError: true }); if (res?.csv) download(res.fileName, res.csv); }}>
           <label>From<input type="date" name="from" required defaultValue={monthStart} /></label>
           <label>To<input type="date" name="to" required defaultValue={data.today} /></label>
           <button className="primary" disabled={busy}><Download size={15} /> Export CSV</button>
@@ -254,7 +253,7 @@ function Retention({ post, busy }: { post: Post; busy: boolean }) {
       <h2>People who have left</h2>
       <p className="muted">{r.reached ? `${r.reached} ${r.reached === 1 ? "person has" : "people have"} records past a retention period.` : "Nobody’s records have reached the end of a retention period."} This is a review list. The portal does not remove anything yet.</p>
       {r.rows.length === 0 ? <p className="muted">Nobody has left the firm.</p> : (
-        <div className="tablewrap"><table className="grid"><thead><tr><th>Person</th><th>Last working day</th><th>Employment records until</th><th>Payroll records until</th><th>Still held</th></tr></thead>
+        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Person</th><th>Last working day</th><th>Employment records until</th><th>Payroll records until</th><th>Still held</th></tr></thead>
           <tbody>{r.rows.map((x: any) => <tr key={x.personId}><td>{x.name}</td><td>{shortDate(x.lastWorkingDay)}</td>
             <td>{shortDate(x.employmentDue)} {x.employmentReached && <Badge s="Period ended" />}</td><td>{shortDate(x.payrollDue)} {x.payrollReached && <Badge s="Period ended" />}</td>
             <td>{x.documents} document{x.documents === 1 ? "" : "s"}{x.hasSensitive ? ", identity and banking details" : ""}</td></tr>)}</tbody></table></div>)}
@@ -271,27 +270,27 @@ function LiabilityAndTime({ post, busy, today, monthStart }: { post: Post; busy:
     <div className="card spaced">
       <div className="sectiontitle"><h2>Annual leave owed</h2>{liab && <button onClick={() => download(liab.fileName, liab.csv)}><Download size={14} /> CSV</button>}</div>
       <p className="muted">Annual leave days owed to each person on a date. The portal reports days; payroll applies each person’s daily rate to value them.</p>
-      <form className="inline" onSubmit={async e => { const res = await post({ action: "leave-liability", ...fields(e) }, { reload: false }); if (res?.rows) setLiab(res); }}>
+      <form className="inline" onSubmit={async e => { const res = await post({ action: "leave-liability", ...fields(e) }, { reload: false, showError: true }); if (res?.rows) setLiab(res); }}>
         <label>As at<input type="date" name="asAt" required defaultValue={today} /></label>
         <button className="primary" disabled={busy}>Show</button>
       </form>
       {liab && (<>
         <p><b>{liab.total} days</b> owed across {liab.rows.length} {liab.rows.length === 1 ? "person" : "people"} as at {longDate(liab.asAt)}.</p>
         {liab.rows.length === 0 ? <p className="muted">Nobody has an annual leave balance on that date.</p> : (
-          <div className="tablewrap"><table className="grid"><thead><tr><th>Person</th><th>Department</th><th className="num">Days owed</th><th className="num">Overdrawn</th><th>Leave year ends</th></tr></thead>
+          <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Person</th><th>Department</th><th className="num">Days owed</th><th className="num">Overdrawn</th><th>Leave year ends</th></tr></thead>
             <tbody>{liab.rows.map((x: any, i: number) => <tr key={i}><td>{x.name}</td><td>{x.department || "—"}</td><td className="num">{x.owed}</td><td className="num">{x.overdrawn || ""}</td><td>{shortDate(x.cycleEnd)}</td></tr>)}</tbody></table></div>)}
       </>)}
     </div>
     <div className="card spaced">
       <div className="sectiontitle"><h2>Record of time worked</h2>{time && <button onClick={() => download(time.fileName, time.csv)}><Download size={14} /> CSV</button>}</div>
       <p className="muted">One line per person per day, worked out from working days, public holidays, approved leave, recorded absences and approved overtime. Nobody clocks in. The CSV holds the daily lines.</p>
-      <form className="inline" onSubmit={async e => { const res = await post({ action: "time-record", ...fields(e) }, { reload: false }); if (res?.summary) setTime(res); }}>
+      <form className="inline" onSubmit={async e => { const res = await post({ action: "time-record", ...fields(e) }, { reload: false, showError: true }); if (res?.summary) setTime(res); }}>
         <label>From<input type="date" name="from" required defaultValue={monthStart} /></label>
         <label>To<input type="date" name="to" required defaultValue={today} /></label>
         <button className="primary" disabled={busy}>Show</button>
       </form>
       {time && (time.summary.length === 0 ? <p className="muted">Nobody was employed in that period.</p> : (
-        <div className="tablewrap"><table className="grid"><thead><tr><th>Person</th><th className="num">Ordinary hours</th><th className="num">Overtime hours</th><th className="num">Leave days</th></tr></thead>
+        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Person</th><th className="num">Ordinary hours</th><th className="num">Overtime hours</th><th className="num">Leave days</th></tr></thead>
           <tbody>{time.summary.map((x: any) => <tr key={x.personId}><td>{x.name}</td><td className="num">{x.ordinaryHours}</td><td className="num">{x.overtimeHours || ""}</td><td className="num">{x.leaveDays || ""}</td></tr>)}</tbody></table>
           <p className="muted">Based on {time.hoursPerDay} ordinary hours a working day.</p></div>))}
     </div>
@@ -307,15 +306,31 @@ export function Settings({ data, post, busy }: { data: HrData; post: Post; busy:
   if (!s) return null;
   const top = data.people.filter(p => !p.reportsToId);
   return (<>
-    <div className="tabs">{["Leave policies", "Holidays & closures", "Approval routes", "Delegations", "Branding", "Records retention"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
+    <div className="tabs">{["Leave policies", "Holidays & closures", "Approval routes", "Delegations", "Departments", "Branding", "Records retention"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
 
     {tab === "Records retention" && <Retention post={post} busy={busy} />}
+    {tab === "Departments" && (
+      <div className="card">
+        <h2>Departments</h2>
+        <p className="muted">Used on each person’s record, the directory, the calendar filter and reports. A department with people in it cannot be retired; move them first.</p>
+        {data.allDepartments.length === 0 && <p className="empty">No departments yet. Add the first one below.</p>}
+        {data.allDepartments.map(d => (
+          <form key={d.id + d.name + d.isActive} className="listrow wrap" onSubmit={e => { e.preventDefault(); post({ action: "department", id: d.id, name: new FormData(e.currentTarget).get("name"), isActive: d.isActive }); }}>
+            <input className="grow" name="name" defaultValue={d.name} required minLength={2} maxLength={60} aria-label={`Name of ${d.name}`} />
+            <small>{d.people} {d.people === 1 ? "person" : "people"}</small>{!d.isActive && <Badge s="Retired" />}
+            <button disabled={busy}>Rename</button>
+            <button type="button" disabled={busy} onClick={() => post({ action: "department", id: d.id, name: d.name, isActive: !d.isActive })}>{d.isActive ? "Retire" : "Bring back"}</button>
+          </form>))}
+        <form className="inline" onSubmit={async e => { e.preventDefault(); const el = e.currentTarget; if (await post({ action: "department", name: new FormData(el).get("name") })) el.reset(); }}>
+          <label className="grow">New department<input name="name" required minLength={2} maxLength={60} /></label><button className="primary" disabled={busy}>Add department</button>
+        </form>
+      </div>)}
 
     {tab === "Leave policies" && (
       <div className="card">
         <h2>Leave policies</h2>
         <p className="muted">A change is a new version from a date. Requests made earlier keep the version they were made under.</p>
-        <div className="tablewrap"><table className="grid">
+        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid">
           <thead><tr><th>Type</th><th>Version</th><th>From</th><th className="num">Entitlement</th><th>Accrual</th><th className="num">Carry cap</th><th className="num">Notice</th><th /></tr></thead>
           <tbody>{s.policies.map((p: any) => (<Fragment key={p.id}>
             <tr><td>{p.type}</td><td>v{p.version}{p.effectiveTo ? ` (until ${shortDate(p.effectiveTo)})` : ""}</td><td>{shortDate(p.effectiveFrom)}</td><td className="num">{p.entitlement}{p.cycleKind === "three_year" ? " / 36 mo" : ""}</td>
@@ -343,10 +358,10 @@ export function Settings({ data, post, busy }: { data: HrData; post: Post; busy:
           <label>Name<input value={closure.name} onChange={e => setClosure({ ...closure, name: e.target.value })} /></label>
           <label>From<input type="date" value={closure.start} onChange={e => { setClosure({ ...closure, start: e.target.value }); setImpact(null); }} /></label>
           <label>To<input type="date" value={closure.end} onChange={e => { setClosure({ ...closure, end: e.target.value }); setImpact(null); }} /></label>
-          <button disabled={busy || !closure.start || !closure.end} onClick={async () => { const r = await post({ action: "closure-preview", ...closure }, { reload: false }); if (Array.isArray(r)) setImpact(r); }}>Preview impact</button>
+          <button disabled={busy || !closure.start || !closure.end} onClick={async () => { const r = await post({ action: "closure-preview", ...closure }, { reload: false, showError: true }); if (Array.isArray(r)) setImpact(r); }}>Preview impact</button>
           <button className="primary" disabled={busy || !impact} onClick={async () => { const r = await post({ action: "closure", ...closure }); if (r) setImpact(null); }}>Apply closure</button>
         </div>
-        {impact && <table className="grid"><tbody>{impact.map(i => <tr key={i.personId}><td>{i.name}</td><td className="num">{days(i.days)}</td></tr>)}</tbody></table>}
+        {impact && <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><tbody>{impact.map(i => <tr key={i.personId}><td>{i.name}</td><td className="num">{days(i.days)}</td></tr>)}</tbody></table></div>}
         {s.closures.map((c: any) => <div className="listrow" key={c.id}><span className="grow">{c.name} · {range(c.start, c.end)} · {c.type}</span><Badge s={c.applied ? "Applied" : "Draft"} /></div>)}
       </div>
       <div className="card spaced">
@@ -355,7 +370,7 @@ export function Settings({ data, post, busy }: { data: HrData; post: Post; busy:
         <form className="inline" onSubmit={e => { e.preventDefault(); post({ action: "holiday", ...Object.fromEntries(new FormData(e.currentTarget)) }); }}>
           <label>Date<input type="date" name="date" required /></label><label>Name<input name="name" required /></label><button disabled={busy}>Add holiday</button>
         </form>
-        <table className="grid"><tbody>{s.holidays.map((h: any) => <tr key={h.id}><td>{longDate(h.observedDate)}</td><td>{h.name}{h.date !== h.observedDate ? ` (falls on ${shortDate(h.date)})` : ""}</td><td>{h.firmOnly ? "Firm" : "National"}</td></tr>)}</tbody></table>
+        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><tbody>{s.holidays.map((h: any) => <tr key={h.id}><td>{longDate(h.observedDate)}</td><td>{h.name}{h.date !== h.observedDate ? ` (falls on ${shortDate(h.date)})` : ""}</td><td>{h.firmOnly ? "Firm" : "National"}</td></tr>)}</tbody></table></div>
       </div>
     </>)}
 
@@ -412,7 +427,7 @@ export function Audit({ data }: { data: HrData }) {
         <button onClick={() => download(`audit-${data.today}.csv`, ["at,actor,action,subject", ...rows.map(r => `${r.at},${r.actor},${r.action},${r.subjectType}`)].join("\n"))}><Download size={14} /> CSV</button>
       </div>
       {err && <div className="error">{err}</div>}
-      <div className="tablewrap"><table className="grid"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Subject</th><th>Detail</th></tr></thead>
+      <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Subject</th><th>Detail</th></tr></thead>
         <tbody>{rows.slice(0, shown).map((r, i) => <tr key={i}><td>{new Date(r.at).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })}</td><td>{r.actor}</td><td>{r.action}</td><td>{r.subjectType}</td><td><small>{r.diff ? JSON.stringify(r.diff).slice(0, 120) : ""}</small></td></tr>)}</tbody></table></div>
       {rows.length > shown && <div className="inline"><button onClick={() => setShown(shown + 50)}>Show more</button><small>Showing {shown} of {rows.length}{rows.length >= 300 ? " (latest 300; narrow the dates for older entries)" : ""}</small></div>}
     </div>

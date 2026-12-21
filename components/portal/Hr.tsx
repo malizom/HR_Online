@@ -191,8 +191,8 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
 
     {tab === "Leave" && (
       <div className="card">
-        <table className="grid"><thead><tr><th>Type</th><th className="num">Available</th><th className="num">Taken</th><th className="num">By cycle end</th></tr></thead>
-          <tbody>{p.balances.map((b: any) => <tr key={b.code}><td>{b.label}</td><td className="num">{b.available}</td><td className="num">{b.taken}</td><td className="num">{b.projected}</td></tr>)}</tbody></table>
+        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Type</th><th className="num">Available</th><th className="num">Taken</th><th className="num">By cycle end</th></tr></thead>
+          <tbody>{p.balances.map((b: any) => <tr key={b.code}><td>{b.label}</td><td className="num">{b.available}</td><td className="num">{b.taken}</td><td className="num">{b.projected}</td></tr>)}</tbody></table></div>
         <h3>Requests</h3>
         {data.leave.filter(l => l.owner === id).map(l => <div className="listrow" key={l.id}><span className="grow">{l.type} · {range(l.start, l.end)}</span><small>{l.days} d</small><Badge s={l.status} /></div>)}
       </div>
@@ -203,8 +203,8 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
     {tab === "Documents" && (
       <div className="card">
         {!p.canSeePrivate ? <p className="muted">Staff documents are visible to the person and HR only.</p> : (<>
-          <table className="grid"><thead><tr><th>Category</th><th>File</th><th>Uploaded</th><th>Status</th></tr></thead>
-            <tbody>{p.documents.map((d: any) => <tr key={d.id}><td>{d.label}</td><td><a href={`/api/hr?file=${d.id}`}>{d.name}</a></td><td>{shortDate(d.uploaded)}</td><td><Badge s={d.status[0].toUpperCase() + d.status.slice(1)} /></td></tr>)}</tbody></table>
+          <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Category</th><th>File</th><th>Uploaded</th><th>Status</th></tr></thead>
+            <tbody>{p.documents.map((d: any) => <tr key={d.id}><td>{d.label}</td><td><a href={`/api/hr?file=${d.id}`}>{d.name}</a></td><td>{shortDate(d.uploaded)}</td><td><Badge s={d.status[0].toUpperCase() + d.status.slice(1)} /></td></tr>)}</tbody></table></div>
           {self && (
             <div className="inline">
               <span>Add a document:</span>
@@ -221,7 +221,7 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
           {p.agreements.map((a: any) => (
             <details key={a.id} className="policy"><summary><b>{a.title}</b> · version {a.version} · issued {shortDate(a.issuedAt)}{a.dueDate ? ` · due ${shortDate(a.dueDate)}` : ""}{" "}
               <Badge s={a.acknowledgedAt ? "Acknowledged" : a.dueDate && a.dueDate < data.today ? "Overdue" : "Not acknowledged"} /></summary>
-              <div className="particulars"><Rich text={a.text} /></div>
+              <div className="particulars" tabIndex={0} role="region" aria-label="Document text"><Rich text={a.text} /></div>
               {a.acknowledgedAt ? <p className="muted-inline">Acknowledged {when(a.acknowledgedAt)}.</p>
                 : self ? <div className="formfooter"><span>Acknowledging records that you received and read this version. It is not a signature.</span><button className="primary" disabled={busy} onClick={() => act({ action: "acknowledge", id: a.id })}>I have read and received this</button></div> : null}
             </details>
@@ -273,7 +273,7 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
             {p.letters.map((l: any) => <div className="listrow" key={l.id}><span className="grow">{l.title}</span><small>{shortDate(l.created)}</small><button onClick={() => setLetter(l.id)}>Open</button></div>)}
             {isAdmin && (
               <form className="inline" onSubmit={async e => { const f = form(e); const r = await act({ action: "letter", personId: id, template: f.template, extra: { purpose: f.purpose ?? "" } }); if (r?.id) setLetter(r.id); }}>
-                <select name="template">{["employment_letter", "certificate_of_service"].map(k => <option key={k} value={k}>{data.letterTemplates[k]}</option>)}</select>
+                <select name="template" aria-label="Letter">{["employment_letter", "certificate_of_service"].map(k => <option key={k} value={k}>{data.letterTemplates[k]}</option>)}</select>
                 <input name="purpose" placeholder="Purpose (optional)" /><button disabled={busy}>Generate</button>
               </form>
             )}
@@ -295,10 +295,10 @@ function ProfileCredentials({ p, data, act, busy, self }: { p: any; data: HrData
   return (
     <div className="card">
       {p.isAdmittedAttorney && <p><b>{cpd}</b> CPD hours recorded in {year}.</p>}
-      <table className="grid"><thead><tr><th>Credential</th><th>Reference</th><th>Issued</th><th>Expires</th><th>Status</th><th /></tr></thead>
+      <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Credential</th><th>Reference</th><th>Issued</th><th>Expires</th><th>Status</th><th /></tr></thead>
         <tbody>{p.credentials.map((c: any) => <tr key={c.id}><td>{c.kindLabel}<br /><small>{c.title}{c.hours ? ` · ${c.hours} h` : ""}{c.provider ? ` · ${c.provider}` : ""}</small></td><td>{c.reference || "—"}</td>
           <td>{shortDate(c.issuedOn)}</td><td>{shortDate(c.expiresOn)}</td><td><Badge s={c.status} /></td>
-          <td>{c.verified ? <small>Verified</small> : isAdmin ? <button disabled={busy} onClick={() => act({ action: "credential-verify", id: c.id })}>Verify</button> : <small>Awaiting HR</small>}</td></tr>)}</tbody></table>
+          <td>{c.verified ? <small>Verified</small> : isAdmin ? <button disabled={busy} onClick={() => act({ action: "credential-verify", id: c.id })}>Verify</button> : <small>Awaiting HR</small>}</td></tr>)}</tbody></table></div>
       {(isAdmin || self) && (
         <details><summary>{isAdmin ? "Record a credential" : "Add CPD, a course or training"}</summary>
           <form onSubmit={e => { const f = form(e); act({ action: "credential", personId: p.id, ...f }); }}>
@@ -469,6 +469,7 @@ export function Policies({ data, post, busy }: { data: HrData; post: Post; busy:
     <div className="card">
       <h2>Firm policies <Rel r="R2" /></h2>
       <p className="muted">Read each policy and acknowledge it. When a policy changes, the new version is issued to everyone again.</p>
+      {data.policies.length === 0 && <p className="empty">No policies have been published yet.{isAdmin ? " Publish the first one below." : ""}</p>}
       {data.policies.map(p => (
         <div key={p.id} className="policy">
           <div className="listrow">
@@ -478,7 +479,7 @@ export function Policies({ data, post, busy }: { data: HrData; post: Post; busy:
             <button onClick={() => setOpen(open === p.id ? null : p.id)}>{open === p.id ? "Close" : "Read"}</button>
           </div>
           {open === p.id && (<>
-            <div className="particulars"><Rich text={p.text} /></div>
+            <div className="particulars" tabIndex={0} role="region" aria-label="Document text"><Rich text={p.text} /></div>
             {p.notice ? <p className="muted-inline">The firm displays this notice as the law requires. There is nothing to acknowledge.</p>
               : p.acknowledgedAt ? <p className="muted-inline">You acknowledged this on {when(p.acknowledgedAt)}.</p>
               : <div className="formfooter"><span>Acknowledging records which version you read, and when.</span><button className="primary" disabled={busy} onClick={() => post({ action: "acknowledge", id: p.id })}>I have read and understood this policy</button></div>}
@@ -516,15 +517,15 @@ export function Performance({ data, post, busy }: { data: HrData; post: Post; bu
   return (<>
     <div className="card">
       <h2>Probation and reviews <Rel r="R2" /></h2>
-      <table className="grid"><thead><tr><th>Person</th><th>Review</th><th>Reviewer</th><th>Due</th><th>Stage</th><th /></tr></thead>
+      <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Person</th><th>Review</th><th>Reviewer</th><th>Due</th><th>Stage</th><th /></tr></thead>
         <tbody>{data.reviews.map(x => <tr key={x.id} className={x.id === open ? "sel" : ""}><td>{x.name}</td><td>{x.period}</td><td>{x.reviewer || "—"}</td>
           <td className={x.due < data.today && !["locked", "confirmed", "terminated"].includes(x.state) ? "late" : ""}>{shortDate(x.due)}</td><td><Badge s={st(x.state)} /></td>
-          <td><button onClick={() => setOpen(x.id === open ? null : x.id)}>{x.actions.length ? "Open" : "View"}</button></td></tr>)}</tbody></table>
+          <td><button onClick={() => setOpen(x.id === open ? null : x.id)}>{x.actions.length ? "Open" : "View"}</button></td></tr>)}</tbody></table></div>
       {canStart && team.length > 0 && (
         <form className="inline" onSubmit={e => { const f = form(e); post({ action: "review-start", ...f }); }}>
           <span>Start a review for</span>
-          <select name="personId">{team.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-          <select name="kind"><option value="annual">Annual review</option><option value="probation">Probation</option></select>
+          <select name="personId" aria-label="Person">{team.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <select name="kind" aria-label="Kind of review"><option value="annual">Annual review</option><option value="probation">Probation</option></select>
           <button disabled={busy}>Start</button>
         </form>
       )}
@@ -570,9 +571,9 @@ function ReviewCard({ r, data, post, busy, openLetter }: { r: any; data: HrData;
           </section>
         </div>
         <h3>Goals and development</h3>
-        <table className="grid"><thead><tr><th>Goal</th><th>How it is measured</th><th>Training needed</th></tr></thead>
+        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Goal</th><th>How it is measured</th><th>Training needed</th></tr></thead>
           <tbody>{goals.map((g, i) => <tr key={i}>{(["goal", "measure", "training"] as const).map(k => <td key={k}>{editable
-            ? <input aria-label={k} value={g[k]} onChange={e => setGoals(goals.map((x, j) => j === i ? { ...x, [k]: e.target.value } : x))} /> : g[k] || "—"}</td>)}</tr>)}</tbody></table>
+            ? <input aria-label={k} value={g[k]} onChange={e => setGoals(goals.map((x, j) => j === i ? { ...x, [k]: e.target.value } : x))} /> : g[k] || "—"}</td>)}</tr>)}</tbody></table></div>
         {editable && <button onClick={() => setGoals([...goals, { goal: "", measure: "", training: "" }])}>Add goal</button>}
         <div className="formfooter"><span>{r.state === "employee_ack" ? "Acknowledging locks the review." : ""}</span>
           <Actions actions={r.actions} busy={busy} run={a => {
@@ -616,14 +617,15 @@ function CredentialsBody({ reg, filter, setFilter, data, post, busy, load }: { r
           {Object.entries(data.credentialKinds).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
       <div className="inline">{paged.search}<small>{paged.total} record{paged.total === 1 ? "" : "s"}</small></div>
       <p className="muted">Reminders go to the person and HR at 90, 60, 30 and 7 days before expiry.</p>
-      <table className="grid"><thead><tr><th>Person</th><th>Credential</th><th>Reference</th><th>Expires</th><th>Status</th><th /></tr></thead>
+      <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Person</th><th>Credential</th><th>Reference</th><th>Expires</th><th>Status</th><th /></tr></thead>
         <tbody>{rows.map((c: any) => <tr key={c.id}><td>{c.person}</td><td>{c.kindLabel}<br /><small>{c.title}</small></td><td>{c.reference || "—"}</td>
           <td>{shortDate(c.expiresOn)}{c.daysLeft != null && c.daysLeft >= 0 && c.daysLeft <= 90 ? <small> · {c.daysLeft} d</small> : null}</td><td><Badge s={c.status} /></td>
-          <td>{!c.verified && <button disabled={busy} onClick={async () => { if (await post({ action: "credential-verify", id: c.id })) load(); }}>Verify</button>}</td></tr>)}</tbody></table>
+          <td>{!c.verified && <button disabled={busy} onClick={async () => { if (await post({ action: "credential-verify", id: c.id })) load(); }}>Verify</button>}</td></tr>)}</tbody></table></div>
       {paged.more}
     </div>
     <div className="columns">
       <section className="card"><h3>CPD hours this year (admitted attorneys)</h3>
+        {reg.cpd.length === 0 && <p className="empty">No admitted attorneys are on the staff list yet.</p>}
         {reg.cpd.map((c: any) => <div className="listrow" key={c.personId}><span className="grow">{c.name}{c.unverifiedHours > 0 && <small> · {c.unverifiedHours} awaiting verification</small>}</span><b>{c.hours}</b><small>hours</small></div>)}</section>
       <section className="card"><h3>Candidate attorneys</h3>
         {reg.candidateAttorneys.map((ca: any) => <div key={ca.personId}><b>{ca.name}</b>{ca.items.length === 0 ? <p className="muted">Nothing recorded.</p>
@@ -659,12 +661,12 @@ export function Assets({ data, post, busy }: { data: HrData; post: Post; busy: b
     <div className="card">
       <h2>Equipment register <Rel r="R3" /></h2>
       <div className="inline">{paged.search}<small>{paged.total} item{paged.total === 1 ? "" : "s"}</small></div>
-      <table className="grid"><thead><tr><th>Tag</th><th>Item</th><th>Serial</th><th>With</th><th /></tr></thead>
+      <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Tag</th><th>Item</th><th>Serial</th><th>With</th><th /></tr></thead>
         <tbody>{paged.shown.map((a: any) => <tr key={a.id}><td>{a.tag}</td><td>{a.description}<br /><small>{a.type}</small></td><td>{a.serial || "—"}</td>
           <td>{a.holder ? <>{a.holder} {a.receipt ? <Badge s="Accepted" /> : <Badge s="Pending" />}</> : <small>In store</small>}</td>
           <td>{a.assignmentId ? <button disabled={busy} onClick={() => { const c = window.prompt("Condition on return:", "Good"); if (c != null) post({ action: "asset", op: "return", assignmentId: a.assignmentId, condition: c }); }}>Record return</button>
             : <form className="inline" onSubmit={e => { const f = form(e); post({ action: "asset", op: "assign", assetId: a.id, personId: f.personId, description: a.description }); }}>
-                <select name="personId" aria-label="Assign to">{data.people.filter(p => p.status === "Complete").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button disabled={busy}>Issue</button></form>}</td></tr>)}</tbody></table>
+                <select name="personId" aria-label="Assign to">{data.people.filter(p => p.status === "Complete").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button disabled={busy}>Issue</button></form>}</td></tr>)}</tbody></table></div>
     </div>
     <div className="card"><h3>Add equipment</h3>
       <form className="inline" onSubmit={e => { const f = form(e); post({ action: "asset", op: "create", ...f }); }}>
@@ -690,12 +692,12 @@ export function Offboarding({ data, post, busy }: { data: HrData; post: Post; bu
       <h2>Leavers <Rel r="R2" /></h2>
       {data.offboardings.length === 0 && <p>No one is leaving.</p>}
       {data.offboardings.map(x => <div className="listrow" key={x.id}><span className="grow"><b>{x.name}</b> · {x.type.replace("_", " ")} · last day {longDate(x.lastWorkingDay)}</span>
-        <div className="bar" aria-label={`${x.progress}% complete`}><span style={{ width: `${x.progress}%` }} /></div><small>{x.progress}%</small><button onClick={() => setOpen(x.id)}>Open</button></div>)}
+        <div className="bar" role="img" aria-label={`${x.progress}% complete`}><span style={{ width: `${x.progress}%` }} /></div><small>{x.progress}%</small><button onClick={() => setOpen(x.id)}>Open</button></div>)}
       {isAdmin && (
         <form className="inline" onSubmit={e => { const f = form(e); post({ action: "offboarding-start", ...f }); }}>
           <span>Start offboarding:</span>
-          <select name="personId">{data.people.filter(p => p.id !== data.me.id && p.employmentStatus !== "on_notice").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-          <select name="type">{["resignation", "dismissal", "retrenchment", "contract_end", "retirement", "death", "other"].map(t => <option key={t} value={t}>{t.replace("_", " ")}</option>)}</select>
+          <select name="personId" aria-label="Person leaving">{data.people.filter(p => p.id !== data.me.id && p.employmentStatus !== "on_notice").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <select name="type" aria-label="Reason for leaving">{["resignation", "dismissal", "retrenchment", "contract_end", "retirement", "death", "other"].map(t => <option key={t} value={t}>{t.replace("_", " ")}</option>)}</select>
           <label>Notice given<input name="noticeDate" type="date" defaultValue={data.today} required /></label>
           <label>Last day<input name="lastWorkingDay" type="date" required /></label><button disabled={busy}>Start</button>
         </form>
@@ -715,7 +717,7 @@ export function Offboarding({ data, post, busy }: { data: HrData; post: Post; bu
           {o.handovers.map((h: any) => <div className="listrow" key={h.index}><span className="grow"><b>{h.matterRef}</b> → {h.to}{h.notes ? <small> · {h.notes}</small> : null}</span>
             {h.accepted ? <Badge s="Accepted" /> : h.toPersonId === data.me.id ? <button className="primary" disabled={busy} onClick={() => cmd({ op: "accept", index: h.index })}>Accept</button> : <Badge s="Pending" />}</div>)}
           <form className="inline" onSubmit={e => { const f = form(e); cmd({ op: "handover", ...f }); }}>
-            <input name="matterRef" placeholder="Matter ref" required /><select name="toPersonId">{data.colleagues.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+            <input name="matterRef" placeholder="Matter ref" required /><select name="toPersonId" aria-label="Receiving colleague">{data.colleagues.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
             <input name="notes" placeholder="Notes" /><button disabled={busy}>Add</button>
           </form>
           <div className="formfooter"><span>{o.signedOff ? "Signed off by the manager." : "Every handover must be accepted first."}</span>
@@ -742,12 +744,14 @@ export function Cases({ data, post, busy }: { data: HrData; post: Post; busy: bo
   const [cases, setCases] = useState<any[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [letter, setLetter] = useState<string | null>(null);
-  const load = () => get("view=cases").then(setCases);
+  const load = () => get("view=cases").then(setCases).catch(e => { setCases([]); setCaseError(e.message); });
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const c = cases?.find(x => x.id === open);
-  const cmd = async (body: Record<string, unknown>) => { const r = await post(body, { reload: false }); if (r?.error) return alert(r.error); await load(); if (r?.letterId) setLetter(r.letterId); };
+  const [caseError, setCaseError] = useState("");
+  const cmd = async (body: Record<string, unknown>) => { setCaseError(""); const r = await post(body, { reload: false }); if (!r || r.error) return setCaseError(r?.error ?? "That did not work. Please try again."); await load(); if (r?.letterId) setLetter(r.letterId); };
   const admins = data.people.filter(p => p.role === "admin");
   return (<>
+    {caseError && <div role="alert" className="error">{caseError}</div>}
     <div className="warn">Confidential. Only the officers named on a case can see it — other HR administrators cannot. Every view is logged. <Rel r="R3" /></div>
     <div className="card">
       <h2>Cases</h2>
@@ -790,7 +794,7 @@ export function Cases({ data, post, busy }: { data: HrData; post: Post; busy: bo
             <input className="grow" name="text" placeholder="Add a note (investigation, meeting, evidence received…)" required /><button disabled={busy}>Add note</button>
           </form>
           <form className="inline" onSubmit={e => { const f = form(e); const { template, ...extra } = f; cmd({ action: "case", op: "letter", id: c.id, template, extra }); }}>
-            <select name="template">{["hearing_notice", "grievance_acknowledgement", "outcome_letter"].map(k => <option key={k} value={k}>{data.letterTemplates[k]}</option>)}</select>
+            <select name="template" aria-label="Letter">{["hearing_notice", "grievance_acknowledgement", "outcome_letter"].map(k => <option key={k} value={k}>{data.letterTemplates[k]}</option>)}</select>
             <input name="when" placeholder="Date and time" /><input name="where" placeholder="Venue" /><input name="allegations" placeholder="Allegations / finding" />
             <button disabled={busy}>Generate letter</button>
           </form>
@@ -822,6 +826,7 @@ export function Cases({ data, post, busy }: { data: HrData; post: Post; busy: bo
 export function Announcements({ data, post, busy }: { data: HrData; post: Post; busy: boolean }) {
   return (<>
     <div className="card"><h2>Announcements <Rel r="R3" /></h2>
+      {data.announcements.length === 0 && <p className="empty">No announcements yet.</p>}
       {data.announcements.map(a => <div className="announcement" key={a.id}><b>{a.pinned ? "📌 " : ""}{a.title}</b><small> · {shortDate(a.published)} · {a.audience}</small><p>{a.body}</p></div>)}
     </div>
     <div className="card"><h3>Post an announcement</h3>
@@ -853,11 +858,13 @@ export function HomeExtras({ data, go }: { data: HrData; go: (page: string) => v
 export function Roster({ data, post, busy }: { data: HrData; post?: Post; busy?: boolean }) {
   const [week, setWeek] = useState<string | undefined>();
   const [r, setR] = useState<any>(null);
-  useEffect(() => { get(`view=roster${week ? `&week=${week}` : ""}`).then(setR); }, [week]);
+  const [rosterError, setRosterError] = useState("");
+  useEffect(() => { setRosterError(""); get(`view=roster${week ? `&week=${week}` : ""}`).then(setR).catch(e => setRosterError(e.message)); }, [week]);
   const shift = (n: number) => { const d = new Date(`${r.days[0].date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + 7 * n); setWeek(d.toISOString().slice(0, 10)); };
+  if (rosterError) return <div className="card"><div role="alert" className="error">{rosterError}</div></div>;
   if (!r) return <div className="card"><p>Loading…</p></div>;
   const cls = (c: string) => c.startsWith("Office") ? "in" : c === "Away" || c.startsWith("Absent") ? "away" : c.startsWith("Court") ? "court" : c.startsWith("Remote") ? "remote" : "off";
-  const reload = () => get(`view=roster${week ? `&week=${week}` : ""}`).then(setR);
+  const reload = () => get(`view=roster${week ? `&week=${week}` : ""}`).then(setR).catch(e => setRosterError(e.message));
   return (
     <div className="card">
       <div className="sectiontitle"><h2>Who’s in this week <Rel r="R2" /></h2>
@@ -865,11 +872,11 @@ export function Roster({ data, post, busy }: { data: HrData; post?: Post; busy?:
       <p className="muted">For reception: office, remote, court or away. Reasons for leave are never shown.</p>
       {r.covering?.length > 0 && <div className="notice"><b>Away today — who to put callers through to</b>
         {r.covering.map((c: any, i: number) => <div key={i}>{c.away} (back after {shortDate(c.until)}): {[c.coveredBy && `matters covered by ${c.coveredBy}`, c.worksWith && `secretary ${c.worksWith}`].filter(Boolean).join("; ")}</div>)}</div>}
-      <div style={{ overflowX: "auto" }}><table className="grid roster"><thead><tr><th>Person</th>{r.days.map((d: any) => <th key={d.date}>{d.label.split(" ").slice(0, 3).join(" ")}{d.holiday && <><br /><small>{d.holiday}</small></>}</th>)}</tr></thead>
+      <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid roster"><thead><tr><th>Person</th>{r.days.map((d: any) => <th key={d.date}>{d.label.split(" ").slice(0, 3).join(" ")}{d.holiday && <><br /><small>{d.holiday}</small></>}</th>)}</tr></thead>
         <tbody>{r.people.map((p: any) => <tr key={p.id}><td><b>{p.name}</b><br /><small>{p.title}{p.worksWith ? ` · secretary: ${p.worksWith}` : ""}{p.supports?.length ? ` · works with ${p.supports.join(", ")}` : ""}</small></td>{p.cells.map((c: string, i: number) => <td key={i} className={"cell " + cls(c)}>{c}</td>)}</tr>)}</tbody></table></div>
       {data.me.role !== "viewer" && <p className="muted-inline">Court and remote days come from approved requests. A tick (✓) marks a status recorded on the day.</p>}
       {r.canRecord && post && (
-        <form className="inline" onSubmit={async e => { const f = form(e); if (await post({ action: "attendance", ...f }, { reload: false })) reload(); }}>
+        <form className="inline" onSubmit={async e => { const f = form(e); if (await post({ action: "attendance", ...f }, { reload: false, showError: true })) reload(); }}>
           <b>Record attendance <Rel r="R3" /></b>
           <select name="personId" aria-label="Person">{r.people.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
           <input name="date" type="date" aria-label="Date" defaultValue={r.today} max={r.today} required />
@@ -891,12 +898,12 @@ export function PayrollChanges({ post, busy, today }: { post: Post; busy: boolea
     <div className="card spaced">
       <h2>Payroll changes for the month <Rel r="R2" /></h2>
       <p className="muted">Hires, exits and leave payouts, unpaid leave, approved overtime and expense reimbursements — the list payroll needs each month.</p>
-      <form className="inline" onSubmit={async e => { const f = form(e); const r = await post({ action: "payroll-changes", ...f }, { reload: false }); if (r && !r.error) setRep(r); }}>
+      <form className="inline" onSubmit={async e => { const f = form(e); const r = await post({ action: "payroll-changes", ...f }, { reload: false, showError: true }); if (r && !r.error) setRep(r); }}>
         <label>From<input name="from" type="date" defaultValue={first} /></label><label>To<input name="to" type="date" defaultValue={today} /></label>
         <button disabled={busy}>Show</button>{rep && <button onClick={e => { e.preventDefault(); download(rep.fileName, rep.csv); }}><Download size={14} /> CSV</button>}
       </form>
-      {rep && (rep.lines.length === 0 ? <p>No changes in this period.</p> : <table className="grid"><thead><tr><th>Emp. no.</th><th>Name</th><th>Change</th><th>Detail</th><th className="num">Quantity</th></tr></thead>
-        <tbody>{rep.lines.map((l: any, i: number) => <tr key={i}><td>{l.employeeNo}</td><td>{l.name}</td><td>{l.change}</td><td>{l.detail}</td><td className="num">{l.quantity}</td></tr>)}</tbody></table>)}
+      {rep && (rep.lines.length === 0 ? <p>No changes in this period.</p> : <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Emp. no.</th><th>Name</th><th>Change</th><th>Detail</th><th className="num">Quantity</th></tr></thead>
+        <tbody>{rep.lines.map((l: any, i: number) => <tr key={i}><td>{l.employeeNo}</td><td>{l.name}</td><td>{l.change}</td><td>{l.detail}</td><td className="num">{l.quantity}</td></tr>)}</tbody></table></div>)}
     </div>
   );
 }
