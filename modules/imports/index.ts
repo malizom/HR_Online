@@ -11,14 +11,22 @@ import type { Ctx } from "../identity/actor";
 import { loadPolicies } from "../leave";
 import { cycleFor, resolvePolicy } from "../leave/engine";
 import { startWorkflow } from "../workflow/engine";
+import { isRealDate } from "@/lib/csv";
 
-export function parseCsv(text: string): Record<string, string>[] {
+/**
+ * Reads a CSV as Excel writes it on South African machines as well as the plain kind: a leading byte-order mark is
+ * dropped, and a file whose header uses semicolons (the en-ZA list separator) is split on semicolons.
+ */
+export function parseCsv(input: string): Record<string, string>[] {
+  const text = input.replace(/^\uFEFF/, "");
+  const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
+  const sep = (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ";" : ",";
   const rows: string[][] = [];
   let row: string[] = [], cell = "", q = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; continue; }
-    if (ch === '"') q = true; else if (ch === ",") { row.push(cell); cell = ""; }
+    if (ch === '"') q = true; else if (ch === sep) { row.push(cell); cell = ""; }
     else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; row.push(cell); cell = ""; if (row.some(c => c.trim())) rows.push(row); row = []; }
     else cell += ch;
   }
@@ -37,7 +45,10 @@ function parsePattern(s: string): number[] | null {
   const parts = s.toLowerCase().split(/[,; ]+/).map(x => DAYS[x.slice(0, 3)]);
   return parts.every(Boolean) ? parts : null;
 }
-const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
+const isDate = isRealDate;
+/** Excel shows dates as 2024/02/01 and decimals as 12,5 under South African regional settings; accept both. */
+const normDate = (s: string | undefined) => (s ?? "").replace(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/, (_, y, m, d) => `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`);
+const normNumber = (s: string | undefined) => (s ?? "").replace(/\s/g, "").replace(",", ".");
 const YN = (s: string) => /^(y|yes|true|1)$/i.test(s);
 const ROLES = ["admin", "manager", "staff", "viewer"];
 const TYPES = ["permanent", "fixed_term", "candidate_attorney", "contractor", "part_time"];
@@ -79,22 +90,45 @@ async function validateBalances(tx: Tx, rows: Record<string, string>[]) {
   const errors: ImportReport["errors"] = [];
   const people = new Map((await tx.select().from(schema.people)).filter(p => p.employeeNo).map(p => [p.employeeNo!, p]));
   const prior = await tx.select().from(schema.leaveLedger).where(eq(schema.leaveLedger.entryKind, "opening"));
+  const { policies, assignments } = await loadPolicies(tx);
+  const types = new Map((await tx.select().from(schema.leaveTypes)).map(t => [t.code, t]));
+  const seen = new Set<string>();
   rows.forEach((r, i) => {
     const err = (m: string) => errors.push({ row: i + 2, message: m });
     const p = people.get(r.employee_no);
+    const code = (r.leave_code ?? "").toUpperCase(), t = types.get(LEAVE_CODES[code]);
     if (!p) err(`employee_no ${r.employee_no} not found`);
-    if (!LEAVE_CODES[r.leave_code?.toUpperCase()]) err(`leave_code must be one of ${Object.keys(LEAVE_CODES).join(", ")}`);
-    if (!isDate(r.as_at_date)) err("as_at_date must be YYYY-MM-DD");
-    if (isNaN(Number(r.available_days))) err("available_days must be a number");
-    if (p && prior.some(l => l.personId === p.id && l.effectiveDate === r.as_at_date)) err("opening balance already imported for this date — use an adjustment instead");
+    if (!LEAVE_CODES[code] || !t) err(`leave_code must be one of ${Object.keys(LEAVE_CODES).join(", ")}`);
+    const okDate = isDate(r.as_at_date);
+    if (!okDate) err("as_at_date must be a real date, YYYY-MM-DD");
+    if (!/^-?\d+(\.\d+)?$/.test(r.available_days) || Math.abs(Number(r.available_days)) > 366) err("available_days must be a number, for example 12.5");
+    const key = `${r.employee_no}|${code}`;
+    if (seen.has(key)) err(`a second ${code} balance for employee_no ${r.employee_no} in the file`); seen.add(key);
+    if (p && t && okDate) {
+      if (prior.some(l => l.personId === p.id && l.leaveTypeId === t.id && l.effectiveDate === r.as_at_date)) err("opening balance already imported for this date — use an adjustment instead");
+      // Without a policy there is no leave cycle to put the balance in; refuse rather than skip the row silently.
+      if (!resolvePolicy(policies, assignments, { id: p.id, startDate: p.startDate, pattern: p.workPattern, employmentType: p.employmentType, departmentId: p.departmentId }, t.id, r.as_at_date))
+        err(`no ${code} leave policy applies to employee_no ${r.employee_no} on ${r.as_at_date}`);
+    }
   });
   return { errors, people };
 }
 
 export async function runImport(ctx: Ctx, kind: "staff" | "balances", csv: string, apply: boolean): Promise<ImportReport> {
   if (!can({ id: ctx.person.id, role: ctx.person.role, isManager: ctx.isManager }, "imports.run")) throw new UserError("Not allowed.", 403);
-  const rows = parseCsv(csv);
+  if (csv.length > 2_000_000) throw new UserError("That file is too large. Import at most 2,000 rows at a time.");
+  const parsed = parseCsv(csv);
+  const expected = kind === "staff" ? ["first_name", "last_name", "work_email"] : ["employee_no", "leave_code", "as_at_date", "available_days"];
+  const missing = parsed.length ? expected.filter(k => !(k in parsed[0])) : [];
+  if (missing.length) throw new UserError(`The file is missing the column${missing.length > 1 ? "s" : ""} ${missing.join(", ")}. Check the header row.`);
+  const rows: Record<string, string>[] = parsed.map(r => {
+    const out = { ...r };
+    if (out.start_date !== undefined) out.start_date = normDate(out.start_date);
+    if (kind === "balances") { out.as_at_date = normDate(out.as_at_date); out.available_days = normNumber(out.available_days); }
+    return out;
+  });
   if (!rows.length) throw new UserError("The file has no data rows.");
+
   if (rows.length > 2000) throw new UserError("Import at most 2,000 rows at a time.");
   return withFirm(ctx.firm.id, async tx => {
     const report: ImportReport = { kind, rows: rows.length, errors: [] };

@@ -8,7 +8,8 @@
  *        | notice | import | payroll
  *   POST multipart {file, category}: upload
  */
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { dispatchDue } from "@/modules/notifications";
 import { allow } from "@/lib/rate-limit";
 import { withFirm } from "@/lib/db";
 import { UserError } from "@/lib/storage";
@@ -36,6 +37,8 @@ const fail = (e: unknown) => {
   // A malformed id (not a UUID) is a "not found", not a server fault.
   const code = (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
   if (code === "22P02") return NextResponse.json({ error: "Not found." }, { status: 404 });
+  // An impossible date (31 February) that slipped past a form check is the person's to fix, not a server fault.
+  if (code === "22007" || code === "22008") return NextResponse.json({ error: "Check the dates and try again." }, { status: 400 });
   console.error(e);
   return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
 };
@@ -150,6 +153,8 @@ export async function POST(req: Request) {
     const origin = req.headers.get("origin");
     if (origin && normaliseHost(new URL(origin).host) !== normaliseHost(req.headers.get("x-forwarded-host") || req.headers.get("host")))
       throw new UserError("This request did not come from the portal.", 403);
+    // Email goes out straight after the response instead of waiting for the nightly job; it also picks up any reminders now due.
+    after(() => dispatchDue(ctx.firm).catch(err => console.error("dispatch failed", String(err?.message ?? err))));
     const upload = (req.headers.get("content-type") || "").includes("multipart/form-data");
     if (!allow(`w:${ctx.person.id}`, 120, 60_000) || (upload && !allow(`u:${ctx.person.id}`, 20, 600_000)))
       throw new UserError("Too many requests — please wait a minute and try again.", 429);

@@ -2,7 +2,7 @@
  * Notifications engine (doc 01 §4; feature M4 pulled into R1). Commands enqueue inside their transaction;
  * the dispatcher (jobs/dispatch-notifications) sends due rows. Reminders = notifications with a future send_after.
  */
-import { and, eq, like, lte, sql } from "drizzle-orm";
+import { and, eq, inArray, like, lte, sql } from "drizzle-orm";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { sendMail } from "@/lib/mail";
 import type { Firm } from "@/lib/tenancy";
@@ -62,23 +62,44 @@ export function render(templateKey: string, payload: Record<string, unknown>) {
   return t(payload);
 }
 
-/** Send due email notifications for one firm. Returns counts. Idempotent: rows move queued -> sent/failed once. */
+const MAX_ATTEMPTS = 5;
+const RETRY_MINUTES = [5, 30, 120, 720]; // wait before the 2nd, 3rd, 4th and 5th attempt
+
+/**
+ * Send due email notifications for one firm. Returns counts.
+ * - Rows are claimed first (their send time is pushed 10 minutes out under a row lock), so two dispatchers running at
+ *   once never send the same message twice, and a dispatcher that dies mid-send is retried after the lease.
+ * - A failed send is retried with a growing wait, and marked failed only after MAX_ATTEMPTS.
+ * - Mail for someone whose access has ended is cancelled, not sent.
+ */
 export async function dispatchDue(firm: Firm, limit = 100) {
-  const stats = { sent: 0, failed: 0 };
-  const due = await withFirm(firm.id, tx => tx.select({ n: schema.notifications, email: schema.people.workEmail })
-    .from(schema.notifications).innerJoin(schema.people, eq(schema.people.id, schema.notifications.recipientId))
-    .where(and(eq(schema.notifications.status, "queued"), eq(schema.notifications.channel, "email"), lte(schema.notifications.sendAfter, sql`now()`)))
-    .limit(limit));
-  for (const { n, email } of due) {
-    try {
-      const msg = render(n.templateKey, n.payload as Record<string, unknown>);
-      const r = await sendMail(firm, { to: email, ...msg });
-      await withFirm(firm.id, tx => tx.update(schema.notifications).set({ status: "sent", sentAt: new Date(), providerMessageId: r.providerMessageId }).where(eq(schema.notifications.id, n.id)));
-      stats.sent++;
-    } catch (e: any) {
-      await withFirm(firm.id, tx => tx.update(schema.notifications).set({ status: "failed", error: String(e.message).slice(0, 500) }).where(eq(schema.notifications.id, n.id)));
-      stats.failed++;
+  const stats = { sent: 0, failed: 0, retrying: 0, cancelled: 0 };
+  for (let batch = 0; batch < 20; batch++) {
+    const due = await withFirm(firm.id, async tx => {
+      const ids = (await tx.select({ id: schema.notifications.id }).from(schema.notifications)
+        .where(and(eq(schema.notifications.status, "queued"), eq(schema.notifications.channel, "email"), lte(schema.notifications.sendAfter, sql`now()`)))
+        .orderBy(schema.notifications.sendAfter).limit(limit).for("update", { skipLocked: true })).map(r => r.id);
+      if (!ids.length) return [];
+      await tx.update(schema.notifications).set({ sendAfter: sql`now() + interval '10 minutes'`, attempts: sql`${schema.notifications.attempts} + 1` }).where(inArray(schema.notifications.id, ids));
+      return tx.select({ n: schema.notifications, email: schema.people.workEmail, gone: schema.people.deactivatedAt, personStatus: schema.people.status })
+        .from(schema.notifications).innerJoin(schema.people, eq(schema.people.id, schema.notifications.recipientId)).where(inArray(schema.notifications.id, ids));
+    });
+    if (!due.length) break;
+    for (const { n, email, gone, personStatus } of due) {
+      const set = (v: Record<string, unknown>) => withFirm(firm.id, tx => tx.update(schema.notifications).set(v).where(eq(schema.notifications.id, n.id)));
+      if (gone || personStatus !== "active") { await set({ status: "cancelled", error: "Recipient no longer has access" }); stats.cancelled++; continue; }
+      try {
+        const msg = render(n.templateKey, n.payload as Record<string, unknown>);
+        const r = await sendMail(firm, { to: email, ...msg });
+        await set({ status: "sent", sentAt: new Date(), providerMessageId: r.providerMessageId, error: null });
+        stats.sent++;
+      } catch (e: any) {
+        const error = String(e?.message ?? e).slice(0, 500);
+        if (n.attempts >= MAX_ATTEMPTS) { await set({ status: "failed", error }); stats.failed++; }
+        else { await set({ error, sendAfter: sql`now() + make_interval(mins => ${RETRY_MINUTES[n.attempts - 1] ?? 720})` }); stats.retrying++; }
+      }
     }
+    if (due.length < limit) break;
   }
   return stats;
 }

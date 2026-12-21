@@ -5,6 +5,7 @@
  */
 import type { Firm } from "./tenancy";
 import { getSecret } from "./secrets";
+import { hashIdentifier } from "./crypto";
 
 export interface MailMessage { to: string; subject: string; text: string }
 export interface SendResult { providerMessageId: string | null }
@@ -31,10 +32,15 @@ async function graphToken(firm: Firm): Promise<string> {
 }
 
 export async function sendMail(firm: Firm, msg: MailMessage): Promise<SendResult> {
-  if (firm.mailMode === "console" || !firm.mailSender) {
-    console.info(`[mail:${firm.slug}] to=${msg.to} subject=${JSON.stringify(msg.subject)}`);
+  if (firm.mailMode === "console") {
+    // Subjects carry names ("Leave request from …"), so outside development only a hashed recipient is logged.
+    console.info(process.env.NODE_ENV === "production"
+      ? `[mail:${firm.slug}] to=${hashIdentifier(msg.to.toLowerCase())}`
+      : `[mail:${firm.slug}] to=${msg.to} subject=${JSON.stringify(msg.subject)}`);
     return { providerMessageId: null };
   }
+  // A firm set to send real mail but with no sender mailbox must fail loudly, not report the message as sent.
+  if (!firm.mailSender) throw new Error("Firm mail is not configured (sender mailbox)");
   if (firm.mailMode === "graph") {
     const token = await graphToken(firm);
     const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(firm.mailSender)}/sendMail`, {
