@@ -10,7 +10,7 @@ import { schema, withFirm, type Tx } from "@/lib/db";
 import { getBytes, putBytes, UserError } from "@/lib/storage";
 import { decrypt, encrypt, lookupHash } from "@/lib/crypto";
 import { formatRand, fromCents, toCents } from "@/lib/money";
-import { csvCell } from "@/lib/csv";
+import { csvCell, isRealDate } from "@/lib/csv";
 import type { Person } from "@/db/schema";
 import { audit, logAccess } from "../audit";
 import { can } from "../permissions";
@@ -161,7 +161,7 @@ export async function profile(ctx: Ctx, personId: string, opts: { reveal?: boole
       documents: docs.map(({ d, code, label }) => ({ id: d.id, category: code, label, name: d.fileName, status: d.status, uploaded: d.createdAt })),
       reviews: reviewsRows.map(({ r, w }) => ({ id: r.id, kind: r.kind, period: r.periodLabel, due: r.dueDate, state: w?.state ?? "", rating: r.rating, outcome: r.outcome })),
       assets: assigned.map(({ a, asset }) => ({ id: a.id, tag: asset.tag, type: asset.type, description: asset.description, assignedAt: a.assignedAt, receipt: !!a.receiptConfirmedAt, returnedAt: a.returnedAt })),
-      requests: reqs.map(({ r, w }) => ({ id: r.id, kind: r.kind, title: r.title, state: w?.state ?? "", created: r.createdAt })),
+      requests: reqs.filter(({ r }) => seesPrivate || MANAGER_VISIBLE_KINDS.includes(r.kind)).map(({ r, w }) => ({ id: r.id, kind: r.kind, title: r.title, state: w?.state ?? "", created: r.createdAt })),
       letters: letterRows.map(l => ({ id: l.id, title: l.title, created: l.createdAt })),
       agreements: seesPrivate ? await listAgreements(tx, ctx, p.id) : [], deactivated: !!p.deactivatedAt,
       offboarding: offb[0] ? { id: offb[0].id, type: offb[0].type, lastWorkingDay: offb[0].lastWorkingDay } : null,
@@ -268,6 +268,9 @@ function credentialView(c: typeof schema.credentials.$inferSelect, today: string
     issuedOn: c.issuedOn, expiresOn: c.expiresOn, daysLeft: left, hours: c.hours, provider: c.provider ?? "", details: c.details, status, verified: !!c.verifiedAt };
 }
 
+const cpdHours = (rows: { personId: string; kind: string; issuedOn: string | null; hours: unknown; verified: boolean }[], personId: string, year: string, verified: boolean) =>
+  rows.filter(c => c.personId === personId && c.kind === "cpd" && (c.issuedOn ?? "").startsWith(year) && c.verified === verified).reduce((s, c) => s + Number(c.hours ?? 0), 0);
+
 const CredInput = z.object({
   personId: z.string().uuid().optional(), kind: z.enum(schema.credentialKind.enumValues), title: z.string().trim().min(2).max(120), reference: opt(z.string().trim().max(60)),
   issuedOn: opt(ISO), expiresOn: opt(ISO), hours: z.coerce.number().min(0).max(500).optional(), provider: opt(z.string().trim().max(80)),
@@ -281,7 +284,9 @@ export async function addCredential(ctx: Ctx, raw: unknown) {
   if (!r.success) throw new UserError("Check the credential details.");
   const personId = r.data.personId ?? ctx.person.id;
   need(isAdmin(ctx) || (personId === ctx.person.id && SELF_KINDS.includes(r.data.kind)), "HR records admission and practising credentials.");
+  if (r.data.issuedOn && r.data.expiresOn && r.data.expiresOn < r.data.issuedOn) throw new UserError("The expiry date is before the issue date.");
   return withFirm(ctx.firm.id, async tx => {
+    await personOr404(tx, personId);
     const [c] = await tx.insert(schema.credentials).values({ firmId: ctx.firm.id, personId, kind: r.data.kind, title: r.data.title, reference: r.data.reference ?? null,
       issuedOn: r.data.issuedOn ?? null, expiresOn: r.data.expiresOn ?? null, hours: r.data.hours ?? null, provider: r.data.provider ?? null, details: r.data.details ?? {},
       verifiedBy: isAdmin(ctx) ? ctx.person.id : null, verifiedAt: isAdmin(ctx) ? new Date() : null, createdBy: ctx.person.id }).returning();
@@ -293,6 +298,8 @@ export async function addCredential(ctx: Ctx, raw: unknown) {
 export async function verifyCredential(ctx: Ctx, id: string) {
   need(can(who(ctx), "credentials.manage"));
   await withFirm(ctx.firm.id, async tx => {
+    const [c] = await tx.select({ id: schema.credentials.id }).from(schema.credentials).where(eq(schema.credentials.id, id));
+    if (!c) throw new UserError("Credential not found.", 404);
     await tx.update(schema.credentials).set({ verifiedBy: ctx.person.id, verifiedAt: new Date(), updatedAt: new Date() }).where(eq(schema.credentials.id, id));
     await audit(tx, ctx.actor, "credential.verify", "credential", id);
   });
@@ -308,8 +315,10 @@ export async function credentialRegister(ctx: Ctx) {
     const people = await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt), eq(schema.people.onboardingStatus, "complete")));
     const year = today.slice(0, 4);
     const cpd = people.filter(p => p.isAdmittedAttorney).map(p => ({ personId: p.id, name: displayName(p),
-      hours: rows.filter(c => c.personId === p.id && c.kind === "cpd" && (c.issuedOn ?? "").startsWith(year)).reduce((s, c) => s + Number(c.hours ?? 0), 0) }));
-    const fica = people.map(p => ({ personId: p.id, name: displayName(p), done: rows.some(c => c.personId === p.id && c.kind === "fica_training" && c.status !== "Lapsed") }));
+      // Staff record their own CPD; only what HR has verified counts toward the total. The rest is shown as awaiting verification.
+      hours: cpdHours(rows, p.id, year, true), unverifiedHours: cpdHours(rows, p.id, year, false) }));
+    const fica = people.map(p => ({ personId: p.id, name: displayName(p), done: rows.some(c => c.personId === p.id && c.kind === "fica_training" && c.status !== "Lapsed" && c.verified),
+      awaitingVerification: rows.some(c => c.personId === p.id && c.kind === "fica_training" && c.status !== "Lapsed" && !c.verified) }));
     const cas = people.filter(p => p.employmentType === "candidate_attorney").map(p => ({ personId: p.id, name: displayName(p),
       items: rows.filter(c => c.personId === p.id && ["pvt_contract", "board_exam", "admission_application"].includes(c.kind)) }));
     return { rows, cpd, fica, candidateAttorneys: cas, summary: { lapsed: rows.filter(r => r.status === "Lapsed").length, expiring: rows.filter(r => r.status === "Expiring").length } };
@@ -322,6 +331,7 @@ export async function credentialRegister(ctx: Ctx) {
 
 const APPROVAL_KINDS = ["work_arrangement", "overtime", "expense", "coi_declaration"] as const;
 const SERVICE_KINDS = ["employment_letter", "certificate_of_service", "uif_forms", "hr_query"] as const;
+const MANAGER_VISIBLE_KINDS: (typeof schema.requestKind.enumValues)[number][] = [...APPROVAL_KINDS, "training"];
 export const REQUEST_LABEL: Record<string, string> = {
   work_arrangement: "Remote / hybrid / flexi", overtime: "Overtime", training: "Training request", expense: "Expense claim", employment_letter: "Employment letter",
   certificate_of_service: "Certificate of service", uif_forms: "UIF forms", hr_query: "HR query", coi_declaration: "Conflict-of-interest declaration", record_update: "Correct my record",
@@ -343,6 +353,7 @@ export async function createRequest(ctx: Ctx, raw: unknown) {
   if (d.kind === "expense" && !cents) throw new UserError("Enter the amount claimed.");
   if (d.kind === "overtime" && !d.hours) throw new UserError("Enter the overtime hours.");
   if (d.kind === "work_arrangement" && !d.dateFrom) throw new UserError("Choose the date(s) of the arrangement.");
+  if (d.dateFrom && d.dateTo && d.dateTo < d.dateFrom) throw new UserError("The end date is before the start date.");
   return withFirm(ctx.firm.id, async tx => {
     const title = d.title || REQUEST_LABEL[d.kind];
     const [req] = await tx.insert(schema.hrRequests).values({ firmId: ctx.firm.id, personId: ctx.person.id, kind: d.kind, title, details: d.details, amount: cents ? fromCents(cents) : null,
@@ -356,7 +367,8 @@ export async function createRequest(ctx: Ctx, raw: unknown) {
     const inst = await startWorkflow(tx, ctx.actor, key, "hr_request", req.id, { assigneeId: assignee });
     await tx.update(schema.hrRequests).set({ workflowInstanceId: inst.id }).where(eq(schema.hrRequests.id, req.id));
     await audit(tx, ctx.actor, "request.create", "hr_request", req.id, { kind: d.kind });
-    const recipients = assignee ? [assignee] : (await tx.select().from(schema.people).where(eq(schema.people.role, "admin"))).map(a => a.id);
+    const recipients = assignee ? [assignee] : (await tx.select().from(schema.people)
+      .where(and(eq(schema.people.role, "admin"), eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt)))).map(a => a.id).filter(a => a !== ctx.person.id);
     for (const to of recipients) await enqueue(tx, { firmId: ctx.firm.id, recipientId: to, templateKey: "request.submitted",
       payload: { requester: displayName(ctx.person), kind: REQUEST_LABEL[d.kind], title }, dedupeKey: `req:${req.id}:submitted:${to}` });
     return req;
@@ -400,8 +412,11 @@ export async function listRequests(tx: Tx, ctx: Ctx) {
   const names = await nameMap(tx);
   const rows = await tx.select({ r: schema.hrRequests, w: schema.workflowInstances }).from(schema.hrRequests)
     .innerJoin(schema.workflowInstances, eq(schema.workflowInstances.id, schema.hrRequests.workflowInstanceId))
+    // A manager sees the team's requests that managers decide (arrangements, overtime, expenses, training, declarations).
+    // Requests made to HR — queries, letters, UIF forms, record corrections — stay between the person and HR: an HR
+    // query may be about the manager.
     .where(isAdmin(ctx) ? undefined : or(eq(schema.hrRequests.personId, ctx.person.id), eq(schema.workflowInstances.assigneeId, ctx.person.id),
-      reports.length ? inArray(schema.hrRequests.personId, reports) : undefined))
+      reports.length ? and(inArray(schema.hrRequests.personId, reports), inArray(schema.hrRequests.kind, MANAGER_VISIBLE_KINDS)) : undefined))
     .orderBy(desc(schema.hrRequests.createdAt));
   return rows.map(({ r, w }) => ({
     id: r.id, kind: r.kind, kindLabel: REQUEST_LABEL[r.kind], title: r.title, owner: r.personId, name: names.get(r.personId) ?? "", state: w.state,
@@ -436,7 +451,12 @@ export async function startReview(ctx: Ctx, raw: unknown) {
   return withFirm(ctx.firm.id, async tx => {
     const p = await personOr404(tx, r.data.personId);
     need(isAdmin(ctx) || (ctx.isManager && p.reportsToId === ctx.person.id), "Only HR or the person's manager can start a review.");
-    if (r.data.kind === "probation") return createProbation(tx, ctx, p);
+    if (r.data.kind === "probation") {
+      const open = await tx.select({ id: schema.reviews.id }).from(schema.reviews).innerJoin(schema.workflowInstances, eq(schema.workflowInstances.id, schema.reviews.workflowInstanceId))
+        .where(and(eq(schema.reviews.personId, p.id), eq(schema.reviews.kind, "probation"), inArray(schema.workflowInstances.state, ["in_progress", "extended"])));
+      if (open.length) throw new UserError("This person already has an open probation record.");
+      return createProbation(tx, ctx, p);
+    }
     const today = todayIn(ctx.firm.timezone);
     const [rv] = await tx.insert(schema.reviews).values({ firmId: ctx.firm.id, personId: p.id, reviewerId: p.reportsToId, kind: "annual",
       periodLabel: r.data.periodLabel ?? `${today.slice(0, 4)} annual review`, periodStart: r.data.periodStart ?? `${today.slice(0, 4)}-01-01`,
@@ -474,6 +494,7 @@ export async function reviewAction(ctx: Ctx, id: string, raw: unknown) {
     const patch: Partial<typeof schema.reviews.$inferInsert> = { updatedAt: new Date() };
     if (d.action === "submit_self") { patch.selfAssessment = d.selfAssessment ?? ""; if (d.goals) patch.goals = d.goals; }
     if (d.action === "submit_feedback") { patch.managerFeedback = d.managerFeedback ?? ""; patch.rating = d.rating ?? null; if (d.goals) patch.goals = d.goals; }
+    if (d.action === "extend" && (!d.until || !isRealDate(d.until) || d.until <= rv.periodEnd)) throw new UserError("Give the new probation end date; it must be after the current one.");
     if (["confirm", "extend", "terminate"].includes(d.action)) {
       patch.outcome = d.action === "confirm" ? "Confirmed" : d.action === "extend" ? `Extended to ${d.until ?? "—"}` : "Ended";
       const template: LetterTemplate = d.action === "confirm" ? "probation_confirmation" : d.action === "extend" ? "probation_extension" : "probation_termination";
@@ -672,12 +693,15 @@ export async function listPolicies(tx: Tx, ctx: Ctx) {
   const docs = await tx.select().from(schema.ackDocuments).where(and(eq(schema.ackDocuments.kind, "policy"), isNull(schema.ackDocuments.personId), isNull(schema.ackDocuments.supersededById)))
     .orderBy(asc(schema.ackDocuments.title));
   const acks = docs.length ? await tx.select().from(schema.acknowledgements).where(inArray(schema.acknowledgements.ackDocumentId, docs.map(d => d.id))) : [];
-  const staff = isAdmin(ctx) ? (await tx.select({ id: schema.people.id }).from(schema.people).where(and(eq(schema.people.status, "active"), eq(schema.people.onboardingStatus, "complete")))).length : 0;
+  // Counted over current staff only, so someone who has left neither inflates the total nor counts as acknowledged.
+  const staffIds = new Set(isAdmin(ctx) ? (await tx.select({ id: schema.people.id }).from(schema.people)
+    .where(and(eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt), eq(schema.people.onboardingStatus, "complete")))).map(p => p.id) : []);
+  const staff = staffIds.size;
   const out = [];
   for (const d of docs) {
     const mine = acks.find(a => a.ackDocumentId === d.id && a.personId === ctx.person.id);
     out.push({ id: d.id, title: d.title, version: d.version, issuedAt: d.issuedAt, text: (await getBytes(ctx.firm.id, d.blobPath)).toString("utf8"),
-      acknowledgedAt: mine?.acknowledgedAt ?? null, ackCount: acks.filter(a => a.ackDocumentId === d.id).length, staffCount: staff });
+      acknowledgedAt: mine?.acknowledgedAt ?? null, ackCount: acks.filter(a => a.ackDocumentId === d.id && staffIds.has(a.personId)).length, staffCount: staff });
   }
   return out;
 }
@@ -917,15 +941,24 @@ export async function reminders(tx: Tx, ctx: Ctx) {
   return out;
 }
 
+/**
+ * Which reminder a credential is due: 90, 60, 30 or 7 days before expiry, then 0 once it has lapsed; null while more than
+ * 90 days remain. Each step is sent once (the dedupe key carries it), so a job that misses days catches up on the next run.
+ */
+export function credentialReminderStep(daysLeft: number): number | null {
+  if (daysLeft < 0) return 0;
+  return [7, 30, 60, 90].find(s => daysLeft <= s) ?? null;
+}
+
 /** Daily job: credential expiry emails at 90/60/30/7 days to the person and HR (F2), idempotent by dedupe key. */
 export async function credentialReminders(firmId: string, today: string) {
   return withFirm(firmId, async tx => {
-    const admins = await tx.select().from(schema.people).where(eq(schema.people.role, "admin"));
+    const admins = await tx.select().from(schema.people).where(and(eq(schema.people.role, "admin"), eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt)));
     const names = await nameMap(tx);
     let sent = 0;
     for (const c of await tx.select().from(schema.credentials).where(sql`${schema.credentials.expiresOn} is not null`)) {
       const left = diffDays(today, c.expiresOn!);
-      const step = [90, 60, 30, 7].find(s => left <= s && left > s - 30 && left >= 0) ?? (left < 0 ? 0 : null);
+      const step = credentialReminderStep(left);
       if (step == null) continue;
       for (const to of [c.personId, ...admins.map(a => a.id)]) {
         await enqueue(tx, { firmId, recipientId: to, templateKey: "credential.expiring", dedupeKey: `cred:${c.id}:${step}:${to}`,
@@ -1037,6 +1070,7 @@ export async function issueAgreement(ctx: Ctx, raw: unknown) {
   if (!r.success) throw new UserError("Choose the person and type, and give a title and the text.");
   return withFirm(ctx.firm.id, async tx => {
     const p = await personOr404(tx, r.data.personId);
+    if (p.deactivatedAt) throw new UserError("This person has left and can no longer sign in to acknowledge a document.");
     const title = `${AGREEMENT_LABEL[r.data.category]}: ${r.data.title}`;
     const prior = await tx.select().from(schema.ackDocuments).where(and(eq(schema.ackDocuments.kind, "contract"), eq(schema.ackDocuments.personId, p.id),
       eq(schema.ackDocuments.title, title), isNull(schema.ackDocuments.supersededById)));
