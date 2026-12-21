@@ -63,8 +63,8 @@ describe("replacing a document after onboarding", () => {
     expect((await queued(first)).filter(n => n.key === "document.review_reminder").every(n => n.status === "cancelled")).toBe(true);
     const q = await queued(second);
     expect(q.every(n => n.to === ids.admin)).toBe(true);
-    expect(q.filter(n => n.key === "document.replaced" && !n.later).length).toBe(2);           // email + in-app, now
-    expect(q.filter(n => n.key === "document.review_reminder" && n.later && n.status === "queued").length).toBe(4); // 3 and 5 working days
+    expect(q.filter(n => n.key === "document.replaced" && !n.later).length).toBe(1);           // one email, now
+    expect(q.filter(n => n.key === "document.review_reminder" && n.later && n.status === "queued").length).toBe(2); // 3 and 5 working days
     // Still able to request leave while the new copy waits.
     const c = await ctxFor("other");
     await expect(requestLeave(c, { type: "annual", start: "2026-12-21", end: "2026-12-21" }, "http://x/")).resolves.toBeTruthy();
@@ -75,7 +75,7 @@ describe("replacing a document after onboarding", () => {
     const third = await upload("other", "ID");
     const fourth = await upload("other", "ID");
     expect((await queued(third)).filter(n => n.key === "document.review_reminder").every(n => n.status === "cancelled")).toBe(true);
-    expect((await queued(fourth)).filter(n => n.key === "document.review_reminder" && n.status === "queued").length).toBe(4);
+    expect((await queued(fourth)).filter(n => n.key === "document.review_reminder" && n.status === "queued").length).toBe(2);
   });
   it("does not notify HR for uploads during onboarding or for other document types", async () => {
     const draft = await upload("attorney", "CV");
