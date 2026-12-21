@@ -146,7 +146,7 @@ export function People({ data, post, busy, openAdd }: { data: HrData; post: Post
             <div className="avatar">{p.name[0]}</div>
             <div className="grow"><b>{p.name}</b> {p.employeeNo && <small>{p.employeeNo}</small>}<p>{p.title || "Awaiting details"}{p.department ? ` · ${p.department}` : ""} · {p.role}{p.isFeeEarner ? " · fee-earner" : ""}</p>
               <small>{p.reportsToId ? `Reports to ${nameOf(data.people, p.reportsToId)}` : "Top of organogram"}</small></div>
-            {p.deactivated ? <Badge s="Deactivated" /> : p.employmentStatus === "on_notice" ? <Badge s="On notice" /> : null}<Badge s={p.status} />
+            {p.deactivated ? <Badge s="Deactivated" /> : p.employmentStatus === "on_notice" ? <Badge s="On notice" /> : p.employmentStatus === "pre_start" && (p.start ?? "") > data.today ? <Badge s={`Starts ${shortDate(p.start)}`} /> : null}<Badge s={p.status} />
             <button onClick={() => setOpen(p.id)}>Open file</button>
           </div>
         ))}

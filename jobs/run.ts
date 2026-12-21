@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { closeDb, platformDb, schema } from "@/lib/db";
 import type { Firm } from "@/lib/tenancy";
 import { dispatchDue } from "@/modules/notifications";
-import { offboardDue } from "@/modules/admin";
+import { activateStarters, offboardDue } from "@/modules/admin";
 import { credentialReminders } from "@/modules/hr";
 import { seedDemoIfEmpty } from "@/db/seed/demo-activity";
 import { accrueAll, cycleEndAll, rebuildBalances, todayIn } from "@/modules/leave";
@@ -22,6 +22,7 @@ const today = (firm: Firm) => process.env.JOB_TODAY ?? todayIn(firm.timezone);
 const JOBS: Record<string, Job> = {
   "seed-demo": firm => seedDemoIfEmpty(firm),
   offboard: firm => offboardDue(firm.id, today(firm)),
+  starters: firm => activateStarters(firm.id, today(firm)),                    // A11 (R2): pre-start people become active on their first day
   "cycle-end": firm => cycleEndAll(firm.id, today(firm)),
   accrue: firm => accrueAll(firm.id, today(firm)),
   "rebuild-balances": firm => rebuildBalances(firm.id, today(firm)),

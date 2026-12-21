@@ -335,6 +335,27 @@ export async function reports(ctx: Ctx, year: number) {
   });
 }
 
+// ------------------------------------------------------------------ pre-start (A11)
+
+/** Daily job: someone who finished onboarding before their first day becomes an active employee on that day. */
+export async function activateStarters(firmId: string, today: string) {
+  return withFirm(firmId, async tx => {
+    const rows = await tx.update(schema.people).set({ employmentStatus: "active", updatedAt: new Date() })
+      .where(and(eq(schema.people.employmentStatus, "pre_start"), eq(schema.people.onboardingStatus, "complete"), isNull(schema.people.deactivatedAt), lte(schema.people.startDate, today)))
+      .returning({ id: schema.people.id });
+    for (const r of rows) await audit(tx, { firmId, personId: null, kind: "system" }, "person.started", "person", r.id);
+    return { started: rows.length };
+  });
+}
+
+/** A11: people who have not started yet, with how far their onboarding and equipment are, so HR can prepare. */
+export async function startingSoon(tx: Tx, today: string) {
+  const rows = await tx.select().from(schema.people).where(and(eq(schema.people.employmentStatus, "pre_start"), eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt),
+    sql`${schema.people.startDate} is not null`, gte(schema.people.startDate, today))).orderBy(asc(schema.people.startDate));
+  const held = await tx.select({ personId: schema.assetAssignments.personId }).from(schema.assetAssignments).where(isNull(schema.assetAssignments.returnedAt));
+  return rows.map(p => ({ id: p.id, name: displayName(p), title: p.jobTitle ?? "", startDate: p.startDate!, onboarding: p.onboardingStatus, equipment: held.filter(h => h.personId === p.id).length }));
+}
+
 // ------------------------------------------------------------------ leave liability (B12) and the record of time worked (B15)
 
 /**

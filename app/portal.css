@@ -86,3 +86,19 @@ table.roster{border-collapse:separate;border-spacing:3px;background:none}table.r
 
 /* C8: where reception sends callers for people who are away today */
 .notice{border-left:4px solid var(--accent,#6a9872);background:rgba(106,152,114,.10);padding:10px 14px;border-radius:6px;margin:10px 0;display:grid;gap:4px}
+
+/* R4: global search in the top bar */
+.gsearch{position:relative;display:flex;align-items:center;gap:8px;flex:1;max-width:420px;margin:0 18px;padding:0 12px;border:1px solid #dfe5e2;border-radius:999px;background:#fff;color:#5b6b66}
+.gsearch input{flex:1;min-width:0;border:0;outline:0;background:none;padding:8px 0;font-size:13px;color:#243431}
+.gsearch:focus-within{border-color:#2f5d4a;box-shadow:0 0 0 3px rgba(47,93,74,.15)}
+.gsearch-results{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:40;background:#fff;border:1px solid #dfe5e2;border-radius:12px;box-shadow:0 12px 32px rgba(20,40,34,.14);padding:10px;max-height:70vh;overflow:auto}
+.gsearch-results h4{margin:8px 8px 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#5b6b66}
+.gsearch-results ul{list-style:none;margin:0;padding:0}
+.gsearch-results li button,.gsearch-static{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;border:0;background:none;padding:8px;border-radius:8px;color:#243431}
+.gsearch-results li button:hover,.gsearch-results li button:focus-visible{background:#eef4f1;outline:0}
+.gsearch-results small{color:#5b6b66;font-size:12px}
+.gsearch-results p{margin:8px}
+@media(max-width:700px){.gsearch{order:3;flex-basis:100%;max-width:none;margin:8px 0 0}}
+table.roster td.cell.notstarted{background:#f1f2f4;color:#7a8884}
+label.check{display:flex;flex-direction:row;align-items:flex-start;gap:8px;margin:10px 0;font-weight:400}label.check input{width:auto;margin-top:3px}
+.gsearch input[type=search]{border:0;box-shadow:none;background:none;padding:8px 0;border-radius:0}.gsearch input[type=search]:focus{border:0;box-shadow:none;outline:0}

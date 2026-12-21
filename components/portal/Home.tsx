@@ -38,6 +38,13 @@ export function Home({ data, go }: { data: HrData; go: (page: string) => void })
         {tile("Handovers unconfirmed (7 days)", d.handoversUnconfirmed, "Approvals", d.handoversUnconfirmed > 0)}
         {tile("Email failures (7 days)", d.emailFailures, undefined, d.emailFailures > 0)}
       </div>
+      {d.starters?.length > 0 && (
+        <div className="card">
+          <h3>Starting soon</h3>
+          <p className="muted">People who have not had their first day yet. Prepare their equipment and access before they arrive.</p>
+          {d.starters.map((s: any) => <div className="listrow" key={s.id}><span className="grow"><b>{s.name}</b>{s.title ? ` · ${s.title}` : ""}<br /><small>Starts {longDate(s.startDate)} · {s.equipment ? `${s.equipment} item${s.equipment === 1 ? "" : "s"} of equipment issued` : "no equipment issued yet"}</small></span>
+            <Badge s={s.onboarding === "complete" ? "Onboarding complete" : s.onboarding === "in_review" ? "Onboarding in review" : "Onboarding not finished"} /></div>)}
+        </div>)}
       {d.oldestPendingDays >= 3 && <div className="warn">The oldest leave request has waited {d.oldestPendingDays} days. Approvers get a reminder at 3 working days; HR is told at 5.</div>}
       {d.jobs?.length > 0 && <p className="muted-inline">Nightly jobs: {d.jobs.slice(0, 4).map((j: any) => `${j.key} ${j.status}`).join(" · ")}</p>}
     </>)}

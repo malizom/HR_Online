@@ -139,6 +139,13 @@ export async function profile(ctx: Ctx, personId: string, opts: { reveal?: boole
         await logAccess(tx, ctx.actor, "person_sensitive", p.id, "view");
       } else sensitive = {};
     }
+    // D9: next of kin and medical aid, given by the person with consent. Shown to them and to HR; HR's view is access-logged above.
+    let optional: { consentAt: Date | null; nextOfKin: OptionalDetails["nextOfKin"] | null; medicalAid: OptionalDetails["medicalAid"] | null } | null = null;
+    if (seesPrivate) {
+      const [s] = await tx.select().from(schema.personSensitive).where(eq(schema.personSensitive.personId, p.id));
+      const parse = (b: Buffer | null | undefined) => { const v = dec(ctx.firm.id, b ?? null); return v ? JSON.parse(v) : null; };
+      optional = { consentAt: s?.optionalConsentAt ?? null, nextOfKin: parse(s?.nextOfKinEnc), medicalAid: parse(s?.medicalAidEnc) };
+    }
 
     const [contacts, history, creds, docs, reviewsRows, assigned, reqs, letterRows, offb, balances] = await Promise.all([
       tx.select().from(schema.emergencyContacts).where(eq(schema.emergencyContacts.personId, p.id)),
@@ -165,7 +172,7 @@ export async function profile(ctx: Ctx, personId: string, opts: { reveal?: boole
       isAdmittedAttorney: p.isAdmittedAttorney, workPattern: p.workPattern ?? [1, 2, 3, 4, 5], startDate: p.startDate, probationEndDate: p.probationEndDate,
       contractEndDate: p.contractEndDate, lastWorkingDay: p.lastWorkingDay, onboardingStatus: p.onboardingStatus,
       canEditContact: self || admin, canEditEmployment: admin, canSeePrivate: seesPrivate, revealed: !!opts.reveal,
-      sensitive, contacts: contacts.map(c => ({ name: c.name, relationship: c.relationship, phone: c.phone, primary: c.isPrimary })),
+      sensitive, optional, contacts: contacts.map(c => ({ name: c.name, relationship: c.relationship, phone: c.phone, primary: c.isPrimary })),
       history: history.map(h => ({ date: h.effectiveDate, kind: h.kind, summary: h.summary })),
       credentials: creds.map(c => credentialView(c, today, names)),
       documents: docs.map(({ d, code, label }) => ({ id: d.id, category: code, label, name: d.fileName, status: d.status, uploaded: d.createdAt })),
@@ -218,6 +225,37 @@ const SensitiveInput = z.object({
   bankName: opt(z.string().trim().max(40)), bankAccount: opt(z.string().trim().regex(/^\d{6,16}$/)), branchCode: opt(z.string().trim().regex(/^\d{6}$/)),
   bankAccountType: opt(z.string().trim().max(20)),
 });
+
+const OptionalDetails = z.object({
+  consent: z.literal(true, "Tick the consent box to save these details."),
+  nextOfKin: z.object({ name: z.string().trim().min(2).max(80), relationship: z.string().trim().min(2).max(40), phone: z.string().trim().min(7).max(30) }).optional(),
+  medicalAid: z.object({ scheme: z.string().trim().min(2).max(80), plan: z.string().trim().max(60).optional(), memberNo: z.string().trim().min(2).max(30),
+    dependants: z.string().trim().max(400).optional() }).optional(),
+});
+type OptionalDetails = z.infer<typeof OptionalDetails>;
+
+/**
+ * D9: next of kin and medical aid. Optional, entered only by the person themselves, and only with their consent
+ * (special personal information). Stored encrypted. Sending a section empty removes it.
+ */
+export async function saveOptionalDetails(ctx: Ctx, raw: unknown) {
+  if (ctx.person.role === "viewer") throw new UserError("Not allowed.", 403);
+  const r = OptionalDetails.safeParse(raw);
+  if (!r.success) throw new UserError(r.error.issues[0]?.message ?? "Check the details.");
+  const f = ctx.firm.id, enc = (v: unknown) => (v ? encrypt(f, JSON.stringify(v)) : null);
+  await withFirm(f, async tx => {
+    await upsertSensitive(tx, ctx, ctx.person.id, { nextOfKinEnc: enc(r.data.nextOfKin), medicalAidEnc: enc(r.data.medicalAid), optionalConsentAt: new Date() });
+    await audit(tx, ctx.actor, "person.optional_details", "person", ctx.person.id, { nextOfKin: !!r.data.nextOfKin, medicalAid: !!r.data.medicalAid });
+  });
+}
+
+/** D9: consent can be withdrawn at any time; the details are removed, not hidden. */
+export async function withdrawOptionalDetails(ctx: Ctx) {
+  await withFirm(ctx.firm.id, async tx => {
+    await upsertSensitive(tx, ctx, ctx.person.id, { nextOfKinEnc: null, medicalAidEnc: null, optionalConsentAt: null });
+    await audit(tx, ctx.actor, "person.optional_details_withdrawn", "person", ctx.person.id);
+  });
+}
 
 /** Class S fields: HR only (captured from verified documents), encrypted per firm, every change audited without values. */
 export async function updateSensitive(ctx: Ctx, personId: string, raw: unknown) {
@@ -693,10 +731,15 @@ export async function createAnnouncement(ctx: Ctx, raw: unknown) {
 }
 
 /** G2/G3: a firm-wide acknowledgement document; a new version supersedes the old and re-issues acknowledgement to everyone. */
+/** A9: notices the law requires an employer to display. They sit in the policy library and need no acknowledgement. */
+export const NOTICE_CODES = ["bcea_rights"] as const;
+export const NOTICE_LABEL: Record<(typeof NOTICE_CODES)[number], string> = { bcea_rights: "Summary of employee rights (BCEA, section 30)" };
+
 export async function publishPolicy(ctx: Ctx, raw: unknown) {
   need(can(who(ctx), "policies.manage"));
-  const r = z.object({ title: z.string().trim().min(3).max(120), body: z.string().trim().min(10).max(50_000) }).safeParse(raw);
+  const r = z.object({ title: z.string().trim().min(3).max(120), body: z.string().trim().min(10).max(50_000), notice: z.preprocess(v => v || undefined, z.enum(NOTICE_CODES).optional()) }).safeParse(raw);
   if (!r.success) throw new UserError("A title and the policy text are required.");
+  const notice = r.data.notice ?? null;
   return withFirm(ctx.firm.id, async tx => {
     const prior = await tx.select().from(schema.ackDocuments).where(and(eq(schema.ackDocuments.kind, "policy"), isNull(schema.ackDocuments.personId),
       eq(schema.ackDocuments.title, r.data.title), isNull(schema.ackDocuments.supersededById)));
@@ -704,10 +747,11 @@ export async function publishPolicy(ctx: Ctx, raw: unknown) {
     const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
     const blobPath = `${ctx.firm.id}/policies/${sha256}.md`;
     await putBytes(ctx.firm.id, blobPath, bytes, "text/markdown");
-    const [doc] = await tx.insert(schema.ackDocuments).values({ firmId: ctx.firm.id, kind: "policy", personId: null, title: r.data.title,
+    const [doc] = await tx.insert(schema.ackDocuments).values({ firmId: ctx.firm.id, kind: "policy", personId: null, title: r.data.title, noticeCode: notice,
       version: (prior[0]?.version ?? 0) + 1, blobPath, sha256, createdBy: ctx.person.id }).returning();
     for (const o of prior) await tx.update(schema.ackDocuments).set({ supersededById: doc.id, updatedAt: new Date() }).where(eq(schema.ackDocuments.id, o.id));
-    const staff = await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt), eq(schema.people.onboardingStatus, "complete")));
+    // A statutory notice is displayed, not acknowledged, so nobody is emailed to acknowledge it.
+    const staff = notice ? [] : await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt), eq(schema.people.onboardingStatus, "complete")));
     for (const p of staff) await enqueue(tx, { firmId: ctx.firm.id, recipientId: p.id, templateKey: "ack.issued", payload: { title: `${doc.title} (version ${doc.version})`, firm: ctx.firm.displayName }, dedupeKey: `ack:${doc.id}:${p.id}` });
     await audit(tx, ctx.actor, "policy.publish", "ack_document", doc.id, { title: doc.title, version: doc.version });
     return doc;
@@ -725,7 +769,7 @@ export async function listPolicies(tx: Tx, ctx: Ctx) {
   const out = [];
   for (const d of docs) {
     const mine = acks.find(a => a.ackDocumentId === d.id && a.personId === ctx.person.id);
-    out.push({ id: d.id, title: d.title, version: d.version, issuedAt: d.issuedAt, text: (await getBytes(ctx.firm.id, d.blobPath)).toString("utf8"),
+    out.push({ id: d.id, title: d.title, version: d.version, issuedAt: d.issuedAt, notice: d.noticeCode as (typeof NOTICE_CODES)[number] | null, text: (await getBytes(ctx.firm.id, d.blobPath)).toString("utf8"),
       acknowledgedAt: mine?.acknowledgedAt ?? null, ackCount: acks.filter(a => a.ackDocumentId === d.id && staffIds.has(a.personId)).length, staffCount: staff });
   }
   return out;
@@ -873,8 +917,9 @@ export async function roster(ctx: Ctx, weekStart?: string) {
       covering: cal.filter(e => e.start <= today && e.end >= today && away.has(`${e.personId}|${today}`) && (e.coveredBy || e.worksWith))
         .map(e => ({ away: e.name, coveredBy: e.coveredBy, worksWith: e.worksWith, until: e.end })),
       days: days.map(d => ({ date: d, label: longDate(d), holiday: hol.find(h => h.observedDate === d)?.name ?? "" })),
-      people: people.map(p => ({ id: p.id, name: displayName(p), title: p.jobTitle ?? "",
+      people: people.filter(p => !p.startDate || p.startDate <= days[4]).map(p => ({ id: p.id, name: displayName(p), title: p.jobTitle ?? "",
         worksWith: p.worksWithId && byId.has(p.worksWithId) ? displayName(byId.get(p.worksWithId)!) : "", supports: supports(p.id), cells: days.map(d => {
+        if (p.startDate && d < p.startDate) return "Not started";
         if (hol.some(h => h.observedDate === d)) return "Holiday";
         if (!(p.workPattern?.length ? p.workPattern : [1, 2, 3, 4, 5]).includes(((new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7) + 1)) return "Not working";
         if (away.has(`${p.id}|${d}`)) return "Away";
@@ -975,7 +1020,9 @@ export async function reminders(tx: Tx, ctx: Ctx) {
     out.push({ text: `Read and acknowledge: ${a.title}${a.dueDate ? ` by ${longDate(a.dueDate)}` : ""}`, page: "My profile", level: a.dueDate && a.dueDate < today ? "alert" : "warn" });
   for (const pi of await listPayrollInputs(tx, ctx)) if (pi.actions.includes("approve"))
     out.push({ text: `Payroll input for ${pi.name} is waiting for your approval`, page: "Requests", level: "info" });
-  for (const p of await listPolicies(tx, ctx)) if (!p.acknowledgedAt) out.push({ text: `Read and acknowledge: ${p.title} (v${p.version})`, page: "Policies", level: "warn" });
+  const library = await listPolicies(tx, ctx);
+  if (isAdmin(ctx) && !library.some(p => p.notice === "bcea_rights")) out.push({ text: "Publish the summary of employee rights (BCEA section 30) in the policy library", page: "Policies", level: "warn" });
+  for (const p of library) if (!p.acknowledgedAt && !p.notice) out.push({ text: `Read and acknowledge: ${p.title} (v${p.version})`, page: "Policies", level: "warn" });
   for (const a of (await assetRegister(tx, ctx)).mine) if (!a.receipt) out.push({ text: `Confirm you received ${a.tag} — ${a.description}`, page: "My profile", level: "info" });
   for (const o of await listOffboardings(tx, ctx)) for (const h of o.handovers) if (h.toPersonId === ctx.person.id && !h.accepted)
     out.push({ text: `Accept handover of ${h.matterRef} from ${o.name}`, page: "Offboarding", level: "warn" });

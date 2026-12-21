@@ -10,6 +10,7 @@
  */
 import { after, NextResponse } from "next/server";
 import { dispatchDue } from "@/modules/notifications";
+import { search } from "@/modules/search";
 import { allow } from "@/lib/rate-limit";
 import { withFirm } from "@/lib/db";
 import { UserError } from "@/lib/storage";
@@ -18,7 +19,7 @@ import { addStaff, sendInvitations, displayName, listDepartments, listPeople, up
 import { completeOnboarding, submitOnboarding } from "@/modules/onboarding";
 import { downloadDocument, listCategories, listDocuments, reviewDocument, uploadDocument } from "@/modules/documents";
 import { attachCertificate, balancesFor, calendar, confirmHandover, decideLeave, listHolidays, listLeave, listLeaveTypes, previewLeave, requestLeave } from "@/modules/leave";
-import { acknowledge, leaveLiability, timeRecord, adminDashboard, auditView, issueParticulars, managerDashboard, myInformation, payrollExport, pendingAcknowledgements, personFile, reactivatePerson, reports, saveEmergencyContact, setLastWorkingDay, updatePerson } from "@/modules/admin";
+import { acknowledge, leaveLiability, timeRecord, startingSoon, adminDashboard, auditView, issueParticulars, managerDashboard, myInformation, payrollExport, pendingAcknowledgements, personFile, reactivatePerson, reports, saveEmergencyContact, setLastWorkingDay, updatePerson } from "@/modules/admin";
 import { addHoliday, applyClosure, changePolicy, createDelegation, listDelegations, previewClosure, revokeDelegation, setRoute, settingsView, updateBranding } from "@/modules/settings";
 import { runImport } from "@/modules/imports";
 import * as hr from "@/modules/hr";
@@ -95,7 +96,7 @@ async function state(ctx: Ctx) {
       isViewer ? Promise.resolve([]) : pendingAcknowledgements(tx, ctx),
       tx.select().from(schema.emergencyContacts).where(eq(schema.emergencyContacts.personId, ctx.person.id)),
       isViewer ? Promise.resolve([]) : listDelegations(tx, ctx),
-      isAdmin ? adminDashboard(tx, ctx) : Promise.resolve(null),
+      isAdmin ? adminDashboard(tx, ctx).then(async d => ({ ...d, starters: await startingSoon(tx, todayIn(ctx.firm.timezone)) })) : Promise.resolve(null),
       ctx.isManager || isAdmin ? managerDashboard(tx, ctx) : Promise.resolve(null),
       isAdmin ? settingsView(tx) : Promise.resolve(null),
       tx.select().from(schema.firmSettings),
@@ -203,6 +204,9 @@ export async function POST(req: Request) {
       // Later releases
       case "hr-contact": await hr.updateContact(ctx, String(body.id), body); break;
       case "hr-sensitive": await hr.updateSensitive(ctx, String(body.id), body); break;
+      case "optional-details": await hr.saveOptionalDetails(ctx, body); break;
+      case "optional-details-withdraw": await hr.withdrawOptionalDetails(ctx); break;
+      case "search": return NextResponse.json(await search(ctx, body.q));
       case "hr-history": await hr.addEmploymentEvent(ctx, body); break;
       case "credential": await hr.addCredential(ctx, body); break;
       case "credential-verify": await hr.verifyCredential(ctx, String(body.id)); break;

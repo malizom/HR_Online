@@ -52,7 +52,7 @@ export async function completeOnboarding(ctx: Ctx, personId: string) {
     await transition(tx, { instance: inst, action: "complete", actor: ctx.actor, actorRole: ctx.person.role, ownerId });
     // Completion creates balances (doc 05 §3). A missing start date defaults to today so the leave cycle has an anchor.
     const today = todayIn(ctx.firm.timezone);
-    const [done] = await tx.update(schema.people).set({ onboardingStatus: "complete", employmentStatus: "active", startDate: p.startDate ?? today, updatedAt: new Date() })
+    const [done] = await tx.update(schema.people).set({ onboardingStatus: "complete", employmentStatus: p.startDate && p.startDate > today ? "pre_start" : "active", startDate: p.startDate ?? today, updatedAt: new Date() })
       .where(eq(schema.people.id, p.id)).returning();
     await accruePerson(tx, ctx.firm.id, done, today);
     // H1: probation tracking starts at completion for new permanent and fixed-term staff.
