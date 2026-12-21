@@ -4,7 +4,7 @@
  * Approvals run on the workflow engine (rule 4) and follow the organogram (rule 5).
  */
 import crypto from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { ne, and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { getBytes, putBytes, UserError } from "@/lib/storage";
@@ -527,7 +527,10 @@ export async function startReview(ctx: Ctx, raw: unknown) {
       return createProbation(tx, ctx, p);
     }
     const today = todayIn(ctx.firm.timezone);
-    const [rv] = await tx.insert(schema.reviews).values({ firmId: ctx.firm.id, personId: p.id, reviewerId: p.reportsToId, kind: "annual",
+    // H3: goals carry forward — the new review starts from the goals agreed in the person's last annual review.
+    const earlier = await tx.select().from(schema.reviews).where(and(eq(schema.reviews.personId, p.id), eq(schema.reviews.kind, "annual"))).orderBy(desc(schema.reviews.periodEnd), desc(schema.reviews.createdAt));
+    const carried = (earlier.map(e => ((e.goals ?? []) as { goal: string; measure: string; training: string }[]).filter(g => g.goal)).find(g => g.length) ?? []);
+    const [rv] = await tx.insert(schema.reviews).values({ firmId: ctx.firm.id, personId: p.id, reviewerId: p.reportsToId, kind: "annual", goals: carried,
       periodLabel: r.data.periodLabel ?? `${today.slice(0, 4)} annual review`, periodStart: r.data.periodStart ?? `${today.slice(0, 4)}-01-01`,
       periodEnd: r.data.periodEnd ?? `${today.slice(0, 4)}-12-31`, dueDate: r.data.dueDate ?? addDays(today, 21), createdBy: ctx.person.id }).returning();
     const inst = await startWorkflow(tx, ctx.actor, "review", "review", rv.id, { assigneeId: p.reportsToId });
@@ -659,6 +662,32 @@ export async function assetCommand(ctx: Ctx, raw: unknown) {
 // Confidential HR cases (L1, L2): named officers only; invisible to other admins; every access logged.
 // =====================================================================================================================
 
+/**
+ * L4: the stages a fair process works through before any decision on incapacity. They follow the guidelines of the
+ * Code of Good Practice: Dismissal (in force from 4 September 2025, which replaced Schedule 8 of the Labour Relations
+ * Act): investigate, let the employee be heard, support and time to improve, and alternatives short of dismissal.
+ * They are prompts for the case officers, not legal advice; the firm settles the wording.
+ */
+type CaseStep = { key: string; label: string; done: boolean; doneAt?: string; by?: string; note?: string };
+const CASE_STEPS: Partial<Record<(typeof schema.caseKind.enumValues)[number], { key: string; label: string }[]>> = {
+  incapacity: [
+    { key: "investigate", label: "Find out the extent of the ill health or injury, and how long it is likely to last (medical information only with the employee’s consent)" },
+    { key: "heard", label: "Give the employee the opportunity to state their case" },
+    { key: "alternatives", label: "Consider alternatives short of dismissal: adapted duties, other work, changed hours, more time" },
+    { key: "support", label: "Where alcohol or drug dependency is involved, consider counselling or rehabilitation" },
+    { key: "outcome", label: "Decide the outcome and give it to the employee in writing, with reasons" },
+  ],
+  performance: [
+    { key: "standard", label: "Record the standard required and where performance falls short" },
+    { key: "heard", label: "Give the employee the opportunity to respond to the concerns" },
+    { key: "support", label: "Give appropriate guidance, training or counselling" },
+    { key: "time", label: "Agree a reasonable period to improve and set the review date" },
+    { key: "review", label: "Review performance at the end of that period" },
+    { key: "alternatives", label: "Consider alternatives short of dismissal" },
+    { key: "outcome", label: "Decide the outcome and give it to the employee in writing, with reasons" },
+  ],
+};
+
 export async function listCases(ctx: Ctx) {
   need(can(who(ctx), "cases.open"));
   return withFirm(ctx.firm.id, async tx => {
@@ -666,13 +695,14 @@ export async function listCases(ctx: Ctx) {
     const rows = await tx.select().from(schema.hrCases).where(sql`${ctx.person.id}::uuid = any(${schema.hrCases.officerIds})`).orderBy(desc(schema.hrCases.createdAt));
     for (const c of rows) await logAccess(tx, ctx.actor, "hr_case", c.id, "view");
     return rows.map(c => ({ id: c.id, caseNo: c.caseNo, personId: c.personId, person: names.get(c.personId) ?? "", kind: c.kind, summary: c.summary, status: c.status,
-      officers: c.officerIds.map(o => names.get(o) ?? ""), officerIds: c.officerIds, nextReviewDate: c.nextReviewDate, notes: (c.notes as { at: string; by: string; text: string }[]).map(n => ({ ...n, by: names.get(n.by) ?? "" })), opened: c.createdAt }));
+      officers: c.officerIds.map(o => names.get(o) ?? ""), officerIds: c.officerIds, nextReviewDate: c.nextReviewDate,
+      steps: (c.steps as CaseStep[]).map(s => ({ ...s, by: s.by ? names.get(s.by) ?? "" : "" })), notes: (c.notes as { at: string; by: string; text: string }[]).map(n => ({ ...n, by: names.get(n.by) ?? "" })), opened: c.createdAt }));
   });
 }
 
 export async function caseCommand(ctx: Ctx, raw: unknown) {
   need(can(who(ctx), "cases.open"));
-  const r = z.object({ op: z.enum(["open", "note", "close", "letter", "reassign", "review"]), nextReviewDate: opt(ISO), id: z.string().uuid().optional(), personId: z.string().uuid().optional(),
+  const r = z.object({ op: z.enum(["open", "note", "close", "letter", "reassign", "review", "step"]), stepKey: opt(z.string().max(40)), nextReviewDate: opt(ISO), id: z.string().uuid().optional(), personId: z.string().uuid().optional(),
     kind: z.enum(schema.caseKind.enumValues).optional(), summary: opt(z.string().trim().max(500)), officerIds: z.array(z.string().uuid()).optional(),
     text: opt(z.string().trim().max(4000)), template: z.enum(["hearing_notice", "grievance_acknowledgement", "outcome_letter"]).optional(), extra: z.record(z.string(), z.string()).default({}) }).safeParse(raw);
   if (!r.success) throw new UserError("Check the case details.");
@@ -687,7 +717,8 @@ export async function caseCommand(ctx: Ctx, raw: unknown) {
       if (!officers.length) throw new UserError("A case about you must be opened by, and assigned to, another HR administrator.");
       if (officers.some(o => !hrAdmins.has(o))) throw new UserError("Case officers must be active HR administrators.");
       const [c] = await tx.insert(schema.hrCases).values({ firmId: ctx.firm.id, caseNo: `HR-${todayIn(ctx.firm.timezone).slice(0, 4)}-${String(n.n).padStart(3, "0")}`,
-        personId: d.personId, kind: d.kind, summary: d.summary, officerIds: officers, createdBy: ctx.person.id }).returning();
+        personId: d.personId, kind: d.kind, summary: d.summary, officerIds: officers, createdBy: ctx.person.id,
+        steps: (CASE_STEPS[d.kind] ?? []).map(s => ({ ...s, done: false })) }).returning();
       await audit(tx, ctx.actor, "case.open", "hr_case", c.id, { kind: c.kind });
       return { id: c.id };
     }
@@ -712,11 +743,28 @@ export async function caseCommand(ctx: Ctx, raw: unknown) {
       await audit(tx, ctx.actor, "case.review", "hr_case", c.id);
       return {};
     }
+    if (d.op === "step") {
+      // L4: a stage is ticked with a note of what was done; the note goes on the case timeline. Un-ticking is allowed and is recorded too.
+      if (c.status !== "open") throw new UserError("This case is closed.");
+      const steps = c.steps as CaseStep[], step = steps.find(s => s.key === d.stepKey);
+      if (!step) throw new UserError("Step not found.", 404);
+      if (!step.done && !d.text) throw new UserError("Say briefly what was done for this step.");
+      const now = new Date().toISOString();
+      const next = steps.map(s => s.key !== step.key ? s : step.done ? { key: s.key, label: s.label, done: false } : { ...s, done: true, doneAt: now, by: ctx.person.id, note: d.text });
+      await tx.update(schema.hrCases).set({ steps: next, updatedAt: new Date(),
+        notes: [...(c.notes as unknown[]), { at: now, by: ctx.person.id, text: step.done ? `Step reopened: ${step.label}` : `Step done: ${step.label}. ${d.text}` }] }).where(eq(schema.hrCases.id, c.id));
+      await audit(tx, ctx.actor, "case.step", "hr_case", c.id, { step: step.key, done: !step.done });
+      return {};
+    }
     if (d.op === "note") {
       if (!d.text) throw new UserError("Write the note.");
       await tx.update(schema.hrCases).set({ notes: [...(c.notes as unknown[]), { at: new Date().toISOString(), by: ctx.person.id, text: d.text }], updatedAt: new Date() }).where(eq(schema.hrCases.id, c.id));
     } else if (d.op === "close") {
-      await tx.update(schema.hrCases).set({ status: "closed", updatedAt: new Date() }).where(eq(schema.hrCases.id, c.id));
+      // L4: closing with stages outstanding is allowed (the person may have recovered or resigned) but the reason is recorded.
+      const left = (c.steps as CaseStep[]).filter(s => !s.done).length;
+      if (left && !d.text) throw new UserError(`${left} step${left === 1 ? " is" : "s are"} not done. Say why the case is being closed now.`);
+      await tx.update(schema.hrCases).set({ status: "closed", updatedAt: new Date(),
+        notes: left ? [...(c.notes as unknown[]), { at: new Date().toISOString(), by: ctx.person.id, text: `Closed with ${left} step${left === 1 ? "" : "s"} outstanding: ${d.text}` }] : c.notes }).where(eq(schema.hrCases.id, c.id));
     } else {
       const l = await issueLetter(tx, ctx, c.personId, d.template!, d.extra);
       await tx.update(schema.hrCases).set({ notes: [...(c.notes as unknown[]), { at: new Date().toISOString(), by: ctx.person.id, text: `Letter issued: ${l.title}` }] }).where(eq(schema.hrCases.id, c.id));
@@ -816,8 +864,19 @@ export async function startOffboarding(ctx: Ctx, raw: unknown) {
     if (existing.length && p.employmentStatus === "on_notice") throw new UserError("An offboarding is already open for this person.");
     const open = await tx.select({ a: schema.assetAssignments, asset: schema.assets }).from(schema.assetAssignments)
       .innerJoin(schema.assets, eq(schema.assets.id, schema.assetAssignments.assetId)).where(and(eq(schema.assetAssignments.personId, p.id), isNull(schema.assetAssignments.returnedAt)));
+    // G5: restraint and confidentiality undertakings this person has on record, so HR reminds them before they go.
+    const undertakings = [
+      ...(await listAgreements(tx, ctx, p.id)).filter(a => [AGREEMENT_LABEL.restraint, AGREEMENT_LABEL.nda].some(l => a.title.startsWith(l)))
+        .map(a => `${a.title}${a.acknowledgedAt ? ` (acknowledged ${longDate(a.acknowledgedAt.toISOString().slice(0, 10))})` : " (issued, not acknowledged)"}`),
+      ...(await tx.select({ d: schema.documents, label: schema.documentCategories.label, code: schema.documentCategories.code }).from(schema.documents)
+        .innerJoin(schema.documentCategories, eq(schema.documentCategories.id, schema.documents.categoryId))
+        .where(and(eq(schema.documents.personId, p.id), ne(schema.documents.status, "superseded")))).filter(x => ["RESTRAINT", "NDA"].includes(x.code)).map(x => `${x.label} on file (${x.d.fileName})`),
+    ];
     const checklist: CheckItem[] = [
       { key: "letter", label: "Resignation / termination letter on file", owner: "HR", done: false },
+      { key: "obligations", owner: "HR", done: false, label: undertakings.length
+        ? `Remind ${p.firstName} in writing of their continuing obligations: ${undertakings.join("; ")}`
+        : `Check ${p.firstName}’s contract for restraint and confidentiality clauses (none are recorded in the portal) and remind them in writing` },
       ...(p.isFeeEarner ? [{ key: "matters", label: "All matters handed over and accepted", owner: "Manager", done: false }] : []),
       // Ticked by HR when the item is back: ticking it also marks the asset returned in the register.
       ...open.map(o => ({ key: `asset:${o.a.id}`, label: `Return ${o.asset.tag} — ${o.asset.description}`, owner: "HR", done: false })),

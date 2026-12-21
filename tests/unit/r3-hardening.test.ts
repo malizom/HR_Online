@@ -132,3 +132,47 @@ describe("performance reviews (H2)", () => {
     expect(others).not.toContain(rv.id);
   });
 });
+
+describe("R3 completion: incapacity process (L4), obligations at offboarding (G5), goals carried forward (H3)", () => {
+  it("an incapacity case carries the process steps; each is ticked with a note, and closing early needs a reason", async () => {
+    const id = (await hr.caseCommand(await ctxFor("admin"), { op: "open", personId: ids.colleague, kind: "incapacity", summary: "Extended absence after surgery" }) as { id: string }).id;
+    const get = async () => (await hr.listCases(await ctxFor("admin"))).find(c => c.id === id)!;
+    expect((await get()).steps.map(s => s.key)).toEqual(["investigate", "heard", "alternatives", "support", "outcome"]);
+    await expect(hr.caseCommand(await ctxFor("admin"), { op: "step", id, stepKey: "heard" })).rejects.toThrow(/what was done/);
+    await hr.caseCommand(await ctxFor("admin"), { op: "step", id, stepKey: "heard", text: "Met on 4 Nov with a colleague present" });
+    const c = await get();
+    expect(c.steps.find(s => s.key === "heard")).toMatchObject({ done: true, note: "Met on 4 Nov with a colleague present", by: "Hr Admin" });
+    expect(c.notes.at(-1)!.text).toMatch(/^Step done: Give the employee the opportunity to state their case/);
+    await expect(hr.caseCommand(await ctxFor("admin2"), { op: "step", id, stepKey: "investigate", text: "x" })).rejects.toThrow(/not found/);   // not an officer
+    await expect(hr.caseCommand(await ctxFor("admin"), { op: "close", id })).rejects.toThrow(/4 steps are not done/);
+    await hr.caseCommand(await ctxFor("admin"), { op: "close", id, text: "Returned to work fully recovered" });
+    expect((await get()).notes.at(-1)!.text).toMatch(/Closed with 4 steps outstanding: Returned to work/);
+    await expect(hr.caseCommand(await ctxFor("admin"), { op: "step", id, stepKey: "investigate", text: "late" })).rejects.toThrow(/closed/);
+    // Poor performance has its own steps; a grievance has none.
+    const perf = (await hr.caseCommand(await ctxFor("admin"), { op: "open", personId: ids.colleague, kind: "performance", summary: "Missed deadlines" }) as { id: string }).id;
+    const grievance = (await hr.caseCommand(await ctxFor("admin"), { op: "open", personId: ids.colleague, kind: "grievance", summary: "Complaint" }) as { id: string }).id;
+    const all = await hr.listCases(await ctxFor("admin"));
+    expect(all.find(c => c.id === perf)!.steps.map(s => s.key)).toEqual(["standard", "heard", "support", "time", "review", "alternatives", "outcome"]);
+    expect(all.find(c => c.id === grievance)!.steps).toEqual([]);
+    await hr.caseCommand(await ctxFor("admin"), { op: "close", id: grievance });
+  });
+  it("offboarding lists the restraint and confidentiality undertakings on record for HR to remind the leaver of", async () => {
+    await hr.issueAgreement(await ctxFor("admin"), { personId: ids.manager, category: "restraint", title: "12 months, Gauteng", body: "The restraint undertaking text." });
+    const { id } = await hr.startOffboarding(await ctxFor("admin"), { personId: ids.manager, type: "resignation", noticeDate: "2026-11-02", lastWorkingDay: "2026-11-30" });
+    const o = await withFirm(firmId, async tx => (await hr.listOffboardings(tx, await ctxFor("admin"))).find(x => x.id === id)!);
+    const item = o.checklist.find(c => c.key === "obligations")!;
+    expect(item.owner).toBe("HR");
+    expect(item.label).toMatch(/Remind Manager in writing of their continuing obligations: Restraint of trade: 12 months, Gauteng \(issued, not acknowledged\)/);
+    // Someone with nothing on record still gets the step, worded as a check of the contract.
+    const first = await withFirm(firmId, async tx => (await hr.listOffboardings(tx, await ctxFor("admin"))).find(x => x.personId === ids.staff)!);
+    expect(first.checklist.find(c => c.key === "obligations")!.label).toMatch(/none are recorded in the portal/);
+  });
+  it("a new annual review starts from the goals agreed in the last one", async () => {
+    const goals = [{ goal: "Lead two matters", measure: "By June", training: "Advocacy course" }];
+    const first = await hr.startReview(await ctxFor("manager"), { personId: ids.colleague, kind: "annual", periodLabel: "2025 review", periodStart: "2025-01-01", periodEnd: "2025-12-31" });
+    await hr.reviewAction(await ctxFor("colleague"), first.id, { action: "submit_self", selfAssessment: "Good year.", goals });
+    const next = await hr.startReview(await ctxFor("manager"), { personId: ids.colleague, kind: "annual", periodLabel: "2027 review", periodStart: "2027-01-01", periodEnd: "2027-12-31" });
+    const seen = await withFirm(firmId, async tx => (await hr.listReviews(tx, await ctxFor("colleague"))).find(r => r.id === next.id)!);
+    expect(seen.goals).toEqual(goals);
+  });
+});
