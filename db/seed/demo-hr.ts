@@ -6,6 +6,7 @@
  */
 import type { Ctx } from "@/modules/identity/actor";
 import * as hr from "@/modules/hr";
+import { uploadDocument } from "@/modules/documents";
 import { acknowledge } from "@/modules/admin";
 import { addDays, weekday } from "@/modules/leave/engine";
 import { withFirm, schema } from "@/lib/db";
@@ -75,9 +76,13 @@ export async function seedDemoHr(firmId: string, ctx: Who, today: string) {
   const court2 = await hr.createRequest(ctx("Robyn"), { kind: "work_arrangement", title: "Court attendance", dateFrom: addDays(monday(0), 2), dateTo: addDays(monday(0), 2), details: { mode: "court", where: "Labour Court, Braamfontein" } });
   await hr.decideRequest(ctx("Matodzi"), court2.id, "approve");
   await hr.createRequest(ctx("Sarah"), { kind: "overtime", title: "Trial bundle preparation", dateFrom: addDays(today, -3), hours: 3.5, matterRef: "LIT/2026/031", details: { reason: "Indexing and paginating the trial bundle" } });
+  // An expense claim cannot be approved without its receipt, so the demo claims carry one.
+  const receipt = async (who: string, name: string) => (await uploadDocument(ctx(who), new File([Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n")], name, { type: "application/pdf" }), "RECEIPT")).id;
   const exp = await hr.createRequest(ctx("Siyabonga"), { kind: "expense", title: "Travel to client (km)", dateFrom: addDays(today, -9), amount: 412.8, matterRef: "BF/2026/221", details: { category: "Travel (km)" } });
+  await hr.attachReceipt(ctx("Siyabonga"), exp.id, await receipt("Siyabonga", "travel-log.pdf"));
   await hr.decideRequest(ctx("Eduan"), exp.id, "approve");
   const exp2 = await hr.createRequest(ctx("Ivan"), { kind: "expense", title: "Court filing fees", dateFrom: addDays(today, -20), amount: 1250, matterRef: "LIT/2026/014", details: { category: "Court fees" } });
+  await hr.attachReceipt(ctx("Ivan"), exp2.id, await receipt("Ivan", "court-filing-fees.pdf"));
   await hr.decideRequest(ctx("Robyn"), exp2.id, "approve");
   await hr.decideRequest(hrCtx, exp2.id, "mark_paid");
   const trn = await hr.createRequest(ctx("Muano"), { kind: "training", title: "Advanced litigation skills course", amount: 3800, dateFrom: monday(8), details: { course: "Advanced litigation skills course", provider: "LSSA", reason: "Prepares for the remaining board exams." } });

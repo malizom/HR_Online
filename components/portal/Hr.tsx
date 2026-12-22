@@ -370,7 +370,7 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
             {f.includes("hours") && <label>Hours<input name="hours" type="number" min="0.5" step="0.5" required /></label>}
             {f.includes("amount") && <label>Amount (R)<input name="amount" inputMode="decimal" pattern="\d{1,10}([.,]\d{1,2})?" title="Rands and cents, for example 412.80" required={kind === "expense"} /></label>}
             {f.includes("matterRef") && <label>Matter reference<input name="matterRef" /></label>}
-            {f.includes("receipt") && <label>Receipt<input name="receipt" type="file" accept=".pdf,.jpg,.jpeg,.png" /></label>}
+            {f.includes("receipt") && <label>Receipt (needed before the claim can be approved)<input name="receipt" type="file" accept=".pdf,.jpg,.jpeg,.png" required /></label>}
           </div>
           {f.includes("purpose") && <label>Purpose (shown on the letter)<input name="purpose" placeholder="e.g. Home-loan application" /></label>}
           {f.includes("reason") && <label>Notes<textarea name="reason" rows={2} /></label>}
@@ -403,6 +403,14 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
             <small>{["approved", "declined", "completed", "paid", "cancelled"].includes(r.state) ? "" : `With ${r.assignee}`}{r.response ? ` · HR: ${r.response}` : ""}</small>
           </div>
           {r.receiptId && <a href={`/api/hr?file=${r.receiptId}`}>Receipt</a>}
+          {r.needsReceipt && (r.owner === data.me.id
+            ? <label className="filebtn">Attach receipt<input type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={busy} onChange={async e => {
+                const file = e.target.files?.[0]; if (!file) return;
+                const up = new FormData(); up.set("file", file); up.set("category", "RECEIPT");
+                const d = await post(up, { reload: false, showError: true });
+                if (d?.id) await post({ action: "request-receipt", id: r.id, documentId: d.id });
+              }} /></label>
+            : <small>Waiting for the receipt. It cannot be approved until one is attached.</small>)}
           {r.letterId && <button onClick={() => setLetter(r.letterId)}>Letter</button>}
           <Badge s={st(r.state)} />
           {r.kind === "training" && r.owner === data.me.id && r.actions.includes("complete")

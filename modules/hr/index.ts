@@ -452,6 +452,8 @@ export async function decideRequest(ctx: Ctx, id: string, action: string, commen
     if (!req) throw new UserError("Request not found.", 404);
     const inst = await getInstance(tx, "hr_request", req.id);
     if (!inst) throw new UserError("Request not found.", 404);
+    // Decided 22 Dec 2026: an expense claim cannot be approved until its receipt is attached.
+    if (needsReceipt(req) && action.startsWith("approve")) throw new UserError("This claim has no receipt yet, so it cannot be approved. Ask the claimant to attach the receipt, or decline the claim.");
     const updated = await transition(tx, { instance: inst, action, actor: ctx.actor, actorRole: ctx.person.role, ownerId: req.personId, comment: comment ?? null,
       nextAssigneeId: action === "approve_manager" ? null : undefined });
     const patch: Partial<typeof schema.hrRequests.$inferInsert> = { updatedAt: new Date() };
@@ -464,6 +466,8 @@ export async function decideRequest(ctx: Ctx, id: string, action: string, commen
   });
 }
 
+const needsReceipt = (r: { kind: string; receiptDocumentId: string | null }) => r.kind === "expense" && !r.receiptDocumentId;
+
 export async function attachReceipt(ctx: Ctx, requestId: string, documentId: string) {
   await withFirm(ctx.firm.id, async tx => {
     const [r] = await tx.select().from(schema.hrRequests).where(eq(schema.hrRequests.id, requestId));
@@ -471,7 +475,14 @@ export async function attachReceipt(ctx: Ctx, requestId: string, documentId: str
     // U9: the approver decided on the receipt they saw, so it cannot be swapped afterwards.
     const inst = await getInstance(tx, "hr_request", r.id);
     if (inst && inst.state !== "pending_approval") throw new UserError("This claim has already been decided, so its receipt can no longer be changed. Submit a new claim instead.");
+    // The receipt must be the claimant's own upload: attaching it lets the approver open it.
+    const [doc] = await tx.select().from(schema.documents).where(eq(schema.documents.id, documentId));
+    if (!doc || doc.personId !== ctx.person.id) throw new UserError("Receipt not found. Upload it again.", 404);
+    const had = !!r.receiptDocumentId;
     await tx.update(schema.hrRequests).set({ receiptDocumentId: documentId, updatedAt: new Date() }).where(eq(schema.hrRequests.id, r.id));
+    // The approver was told the claim was waiting for a receipt; tell them it can now be decided.
+    if (!had && r.kind === "expense" && inst?.assigneeId && inst.assigneeId !== ctx.person.id) await enqueue(tx, { firmId: ctx.firm.id, recipientId: inst.assigneeId, templateKey: "request.submitted",
+      payload: { requester: displayName(ctx.person), kind: "Expense claim (receipt now attached)", title: r.title }, dedupeKey: `req:${r.id}:receipt:${inst.assigneeId}` });
     await audit(tx, ctx.actor, "request.receipt", "hr_request", r.id);
   });
 }
@@ -492,7 +503,8 @@ export async function listRequests(tx: Tx, ctx: Ctx) {
     assignee: w.assigneeId ? names.get(w.assigneeId) ?? "" : "HR", dateFrom: r.dateFrom, dateTo: r.dateTo, amount: r.amount, hours: r.hours, matterRef: r.matterRef ?? "",
     details: r.details as Record<string, string>, response: r.response ?? "", letterId: r.letterId, paid: !!r.paidAt, completed: !!r.completedCredentialId, hasReceipt: !!r.receiptDocumentId,
     receiptId: r.personId === ctx.person.id || isAdmin(ctx) || w.assigneeId === ctx.person.id ? r.receiptDocumentId : null, created: r.createdAt,
-    actions: allowedActions(w, ctx.person.id, ctx.person.role, r.personId),
+    needsReceipt: needsReceipt(r) && w.state === "pending_approval",
+    actions: allowedActions(w, ctx.person.id, ctx.person.role, r.personId).filter(a => !(needsReceipt(r) && a.startsWith("approve"))),
   }));
 }
 
