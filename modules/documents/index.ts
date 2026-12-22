@@ -3,10 +3,56 @@ import { cancelQueued, enqueue } from "../notifications";
 import { todayIn, workingDaysAfter } from "../leave";
 import { displayName } from "../people";
 import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
+import { z } from "zod";
 import { schema, withFirm, type Tx } from "@/lib/db";
 import { getBytes, putDocument, UserError } from "@/lib/storage";
 import { audit, logAccess } from "../audit";
 import type { Ctx } from "../identity/actor";
+
+/**
+ * Categories the portal itself files documents under (sick notes, contracts, receipts, certificates). They are not
+ * onboarding documents, so HR cannot make them required or retire them.
+ */
+const SYSTEM_CATEGORIES = ["MEDCERT", "CONTRACT", "AMENDMENT", "NDA", "RESTRAINT", "RECEIPT", "CERT"];
+
+/** Settings (doc 06 S15, A7): the documents a new starter is asked for, including ones HR has retired. */
+export async function onboardingCategories(tx: Tx) {
+  const inUse = await tx.select({ c: schema.documents.categoryId }).from(schema.documents);
+  return (await listCategories(tx)).filter(c => !SYSTEM_CATEGORIES.includes(c.code))
+    .map(c => ({ id: c.id, code: c.code, label: c.label, description: c.description ?? "", appliesWhen: c.appliesWhen, isRequired: c.isRequired, documents: inUse.filter(d => d.c === c.id).length }));
+}
+
+/**
+ * HR adds an onboarding document, rewords one, or stops asking for one. Nothing is deleted: a document that is no
+ * longer asked for keeps the copies already uploaded. People who have finished onboarding are not sent back for a
+ * newly required document; people still onboarding must upload it before they can submit.
+ */
+export async function saveCategory(ctx: Ctx, raw: unknown) {
+  if (ctx.person.role !== "admin") throw new UserError("Not allowed.", 403);
+  const r = z.object({ id: z.string().uuid().optional(), label: z.string().trim().min(2).max(60), description: z.string().trim().max(200).default(""),
+    appliesWhen: z.enum(["all", "admitted"]).default("all"), isRequired: z.boolean().default(true) }).safeParse(raw);
+  if (!r.success) throw new UserError("Give the document a name of 2 to 60 characters and a description of up to 200.");
+  const d = r.data;
+  await withFirm(ctx.firm.id, async tx => {
+    const all = await listCategories(tx);
+    if (all.some(c => c.id !== d.id && c.label.toLowerCase() === d.label.toLowerCase())) throw new UserError("There is already a document with that name.");
+    if (!d.id) {
+      const base = d.label.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 24) || "DOC";
+      let code = base;
+      for (let n = 2; all.some(c => c.code.toUpperCase() === code); n++) code = `${base}_${n}`;
+      const [c] = await tx.insert(schema.documentCategories).values({ firmId: ctx.firm.id, code, label: d.label, description: d.description || null, appliesWhen: d.appliesWhen,
+        isRequired: d.isRequired, acceptedMime: ["application/pdf", "image/jpeg", "image/png"], sort: Math.max(0, ...all.map(c => c.sort)) + 1, createdBy: ctx.person.id }).returning();
+      await audit(tx, ctx.actor, "settings.document_category.add", "document_category", c.id, { code, isRequired: d.isRequired, appliesWhen: d.appliesWhen });
+      return;
+    }
+    const before = all.find(c => c.id === d.id);
+    if (!before) throw new UserError("Document not found.", 404);
+    if (SYSTEM_CATEGORIES.includes(before.code)) throw new UserError("The portal files its own documents under this category, so it cannot be changed here.");
+    await tx.update(schema.documentCategories).set({ label: d.label, description: d.description || null, appliesWhen: d.appliesWhen, isRequired: d.isRequired, updatedAt: new Date() })
+      .where(eq(schema.documentCategories.id, before.id));
+    await audit(tx, ctx.actor, "settings.document_category.update", "document_category", before.id, { code: before.code, isRequired: d.isRequired, appliesWhen: d.appliesWhen });
+  });
+}
 
 export async function listCategories(tx: Tx) {
   return tx.select().from(schema.documentCategories).orderBy(asc(schema.documentCategories.sort));

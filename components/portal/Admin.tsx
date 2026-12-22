@@ -312,9 +312,32 @@ export function Settings({ data, post, busy }: { data: HrData; post: Post; busy:
   if (!s) return null;
   const top = data.people.filter(p => !p.reportsToId);
   return (<>
-    <div className="tabs">{["Leave policies", "Holidays & closures", "Approval routes", "Delegations", "Departments", "Branding", "Records retention"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
+    <div className="tabs">{["Leave policies", "Holidays & closures", "Approval routes", "Delegations", "Departments", "Onboarding documents", "Branding", "Records retention"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
 
     {tab === "Records retention" && <Retention post={post} busy={busy} />}
+    {tab === "Onboarding documents" && (
+      <div className="card">
+        <h2>Documents every new starter uploads</h2>
+        <p className="muted">A new starter cannot submit onboarding until each document asked for here is uploaded. Adding one does not send people who have finished onboarding back. Unticking “Ask for it” stops asking and keeps the copies already uploaded.</p>
+        {data.onboardingCategories.map(c => (
+          <form key={c.id + c.label + c.isRequired + c.appliesWhen + c.description} className="catrow" onSubmit={e => { e.preventDefault(); const fd = new FormData(e.currentTarget);
+            post({ action: "document-category", id: c.id, label: fd.get("label"), description: fd.get("description"), appliesWhen: fd.get("appliesWhen"), isRequired: fd.get("isRequired") === "on" }); }}>
+            <label>Name<input name="label" defaultValue={c.label} required minLength={2} maxLength={60} /></label>
+            <label className="grow">What to upload<input name="description" defaultValue={c.description} maxLength={200} /></label>
+            <label>Who<select name="appliesWhen" defaultValue={c.appliesWhen}><option value="all">Everyone</option><option value="admitted">Admitted attorneys</option></select></label>
+            <label className="check"><input type="checkbox" name="isRequired" defaultChecked={c.isRequired} /> Ask for it</label>
+            <small>{c.documents} uploaded</small>
+            <button disabled={busy}>Save</button>
+          </form>))}
+        <h3>Add a document</h3>
+        <form className="catrow" onSubmit={async e => { e.preventDefault(); const el = e.currentTarget, fd = new FormData(el);
+          if (await post({ action: "document-category", label: fd.get("label"), description: fd.get("description"), appliesWhen: fd.get("appliesWhen"), isRequired: true })) el.reset(); }}>
+          <label>Name<input name="label" required minLength={2} maxLength={60} placeholder="Police clearance" /></label>
+          <label className="grow">What to upload<input name="description" maxLength={200} placeholder="Certificate issued in the last six months" /></label>
+          <label>Who<select name="appliesWhen" defaultValue="all"><option value="all">Everyone</option><option value="admitted">Admitted attorneys</option></select></label>
+          <button className="primary" disabled={busy}>Add document</button>
+        </form>
+      </div>)}
     {tab === "Departments" && (
       <div className="card">
         <h2>Departments</h2>

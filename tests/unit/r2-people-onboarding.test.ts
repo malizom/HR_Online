@@ -39,7 +39,7 @@ beforeAll(async () => {
       startDate: "2024-02-01", onboardingStatus: "complete", employmentStatus: "active", ...extra,
     }).returning())[0].id;
     ids.manager = await mk("Mpho", "Manager", null, { role: "manager", jobTitle: "Director" });
-    ids.staff = await mk("Zinhle", "Dlamini", ids.manager, { jobTitle: "Associate", employeeNo: "E77" });
+    ids.staff = await mk("Zinhle", "Dlamini", ids.manager, { jobTitle: "Associate", employeeNo: "ZX77" });
     ids.colleague = await mk("Kagiso", "Colleague", ids.manager, { jobTitle: "Paralegal" });
     ids.reception = await mk("Rea", "Reception", ids.manager, { role: "viewer" });
     ids.left = await mk("Lerato", "Leaver", ids.manager, { deactivatedAt: new Date(), employmentStatus: "offboarded" });
@@ -135,8 +135,9 @@ describe("global search (R4)", () => {
     // HR finds all three, and can search by employee number and for people who have left.
     const a = await run("admin", "dlamini");
     expect([a.people.length, a.documents.length, a.requests.length]).toEqual([1, 1, 1]);
-    expect((await run("admin", "E77")).people.map(p => p.title)).toEqual(["Zinhle Dlamini"]);
-    expect((await run("staff", "E77")).people).toEqual([]);
+    // (The number has letters no random email address can contain: search also matches work email.)
+    expect((await run("admin", "ZX77")).people.map(p => p.title)).toEqual(["Zinhle Dlamini"]);
+    expect((await run("staff", "ZX77")).people).toEqual([]);
     expect((await run("admin", "leaver")).people[0].detail).toMatch(/Left the firm/);
     expect((await run("staff", "leaver")).people).toEqual([]);
     // Reception finds people only.
@@ -173,5 +174,28 @@ describe("design doc 06: directory for everyone, departments in settings", () =>
     await withFirm(firmId, tx => tx.update(schema.people).set({ departmentId: null }).where(eq(schema.people.id, ids.staff)));
     await saveDepartment(await ctxFor("admin"), { id: tax.id, name: "Tax and Estates", isActive: false });
     expect((await list()).find(d => d.id === tax.id)).toMatchObject({ name: "Tax and Estates", isActive: false, people: 0 });
+  });
+});
+
+describe("design doc 06 S15: HR sets which documents a new starter uploads", () => {
+  it("adds, rewords and retires onboarding documents; the portal's own categories are out of reach", async () => {
+    const { onboardingCategories, requiredDocuments, saveCategory } = await import("@/modules/documents");
+    const list = () => withFirm(firmId, tx => onboardingCategories(tx));
+    const required = async () => (await withFirm(firmId, tx => requiredDocuments(tx, { id: ids.staff, isAdmittedAttorney: false }))).map(r => r.label);
+    expect((await list()).map(c => c.code)).not.toContain("RECEIPT");
+    await expect(saveCategory(await ctxFor("staff"), { label: "Police clearance" })).rejects.toThrow(/Not allowed/);
+    await saveCategory(await ctxFor("admin"), { label: "Police clearance", description: "Issued in the last six months" });
+    await expect(saveCategory(await ctxFor("admin"), { label: "police clearance" })).rejects.toThrow(/already a document/);
+    const added = (await list()).find(c => c.label === "Police clearance")!;
+    expect(added).toMatchObject({ code: "POLICE_CLEARANCE", isRequired: true, appliesWhen: "all", documents: 0 });
+    expect(await required()).toContain("Police clearance");
+    // For admitted attorneys only: a staff member who is not admitted is no longer asked for it.
+    await saveCategory(await ctxFor("admin"), { id: added.id, label: "Police clearance certificate", appliesWhen: "admitted", isRequired: true });
+    expect(await required()).not.toContain("Police clearance certificate");
+    // Retired: nobody is asked, and nothing is deleted.
+    await saveCategory(await ctxFor("admin"), { id: added.id, label: "Police clearance certificate", isRequired: false });
+    expect((await list()).find(c => c.id === added.id)).toMatchObject({ isRequired: false, label: "Police clearance certificate" });
+    const receipt = await withFirm(firmId, async tx => (await tx.select().from(schema.documentCategories).where(eq(schema.documentCategories.code, "RECEIPT")))[0]);
+    await expect(saveCategory(await ctxFor("admin"), { id: receipt.id, label: "Receipts", isRequired: true })).rejects.toThrow(/cannot be changed here/);
   });
 });

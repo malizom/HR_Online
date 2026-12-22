@@ -69,6 +69,7 @@ const ADMIN_WRITES = [
   { action: "reactivate", id: sarah }, { action: "invite-all" },
   { action: "department", name: "Shadow department" },
   { action: "retention-hold", personId: sarah, reason: "Shadow hold on records" },
+  { action: "document-category", label: "Shadow document" },
   { action: "retention", class: "employment_record", years: 9 },
   { action: "policy-publish", title: "Fake notice", body: "Not a real notice.", notice: "bcea_rights" }, { action: "review-start", personId: sarah, period: "2026 H2", due: D },
   { action: "delegate", delegatorId: matodzi, delegateId: pieter, start: D, end: D },

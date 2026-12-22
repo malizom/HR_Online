@@ -17,7 +17,7 @@ import { UserError } from "@/lib/storage";
 import { currentCtx, type Ctx } from "@/modules/identity/actor";
 import { allDepartments, directory, saveDepartment, addStaff, sendInvitations, displayName, listDepartments, listPeople, updateOwnProfile } from "@/modules/people";
 import { completeOnboarding, submitOnboarding } from "@/modules/onboarding";
-import { downloadDocument, listCategories, listDocuments, reviewDocument, uploadDocument } from "@/modules/documents";
+import { onboardingCategories, saveCategory, downloadDocument, listCategories, listDocuments, reviewDocument, uploadDocument } from "@/modules/documents";
 import { attachCertificate, balancesFor, calendar, confirmHandover, decideLeave, listHolidays, listLeave, listLeaveTypes, previewLeave, requestLeave } from "@/modules/leave";
 import { acknowledge, leaveLiability, timeRecord, startingSoon, retentionReview, setRetention, adminDashboard, auditView, issueParticulars, managerDashboard, myInformation, payrollExport, pendingAcknowledgements, personFile, reactivatePerson, reports, saveEmergencyContact, setLastWorkingDay, updatePerson } from "@/modules/admin";
 import { addHoliday, applyClosure, changePolicy, createDelegation, listDelegations, previewClosure, revokeDelegation, setRoute, settingsView, updateBranding } from "@/modules/settings";
@@ -138,6 +138,7 @@ async function state(ctx: Ctx) {
     const meRow = peopleRows.find(r => r.p.id === ctx.person.id);
     return {
       directory: isViewer ? [] : await directory(tx), allDepartments: isAdmin ? await allDepartments(tx) : [],
+      onboardingCategories: isAdmin ? await onboardingCategories(tx) : [],
       me: { ...shape(ctx.person, meRow?.dept ?? null), isManager: ctx.isManager, directReports: reports.length, notifyMode: ctx.person.notifyMode },
       people: peopleRows.map(r => shape(r.p, r.dept)),
       // Directory-level names for the cover picker and delegation (class P only; doc 08 §2).
@@ -220,6 +221,7 @@ export async function POST(req: Request) {
       case "hr-contact": await hr.updateContact(ctx, String(body.id), body); break;
       case "hr-sensitive": await hr.updateSensitive(ctx, String(body.id), body); break;
       case "department": await saveDepartment(ctx, body); break;
+      case "document-category": await saveCategory(ctx, body); break;
       case "notify-mode": await hr.setNotifyMode(ctx, body); break;
       case "retention": await setRetention(ctx, body); break;
       case "retention-hold": await setRetentionHold(ctx, body); break;

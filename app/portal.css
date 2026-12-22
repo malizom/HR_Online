@@ -152,3 +152,6 @@ label.filebtn{display:inline-flex;align-items:center;min-height:36px;padding:0 1
 label.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
 label.filebtn:focus-within{outline:2px solid #29553d;outline-offset:2px}
 .exportbtns{display:inline-flex;gap:6px;flex-wrap:wrap}
+.catrow{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:12px 0;border-bottom:1px solid #edf0ee}
+.catrow label{display:flex;flex-direction:column;gap:4px;font-size:12px}.catrow label.grow{flex:1 1 240px}.catrow label.check{flex-direction:row;align-items:center;gap:6px;min-height:40px}
+@media (max-width:700px){.catrow label,.catrow button{flex:1 1 100%}}
