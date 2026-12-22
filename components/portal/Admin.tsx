@@ -251,12 +251,18 @@ function Retention({ post, busy }: { post: Post; busy: boolean }) {
     </div>
     <div className="card">
       <h2>People who have left</h2>
-      <p className="muted">{r.reached ? `${r.reached} ${r.reached === 1 ? "person has" : "people have"} records past a retention period.` : "Nobody’s records have reached the end of a retention period."} This is a review list. The portal does not remove anything yet.</p>
+      <p className="muted">{r.reached ? `${r.reached} ${r.reached === 1 ? "person has" : "people have"} records past a retention period.` : "Nobody’s records have reached the end of a retention period."} Records are removed automatically once their period has ended and HR has had 30 days’ notice by email. A removal cannot be undone. If someone’s records must be kept for a dispute, a CCMA referral or a claim, place a hold.</p>
       {r.rows.length === 0 ? <p className="muted">Nobody has left the firm.</p> : (
-        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Person</th><th>Last working day</th><th>Employment records until</th><th>Payroll records until</th><th>Still held</th></tr></thead>
+        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Person</th><th>Last working day</th><th>Employment records until</th><th>Payroll records until</th><th>Still held</th><th>Hold</th></tr></thead>
           <tbody>{r.rows.map((x: any) => <tr key={x.personId}><td>{x.name}</td><td>{shortDate(x.lastWorkingDay)}</td>
-            <td>{shortDate(x.employmentDue)} {x.employmentReached && <Badge s="Period ended" />}</td><td>{shortDate(x.payrollDue)} {x.payrollReached && <Badge s="Period ended" />}</td>
-            <td>{x.documents} document{x.documents === 1 ? "" : "s"}{x.hasSensitive ? ", identity and banking details" : ""}</td></tr>)}</tbody></table></div>)}
+            <td>{x.employmentPurged ? <Badge s="Removed" /> : <>{shortDate(x.employmentDue)} {x.employmentReached && <Badge s="Period ended" />}</>}</td>
+            <td>{x.payrollPurged ? <Badge s="Removed" /> : <>{shortDate(x.payrollDue)} {x.payrollReached && <Badge s="Period ended" />}</>}</td>
+            <td>{x.employmentPurged && x.payrollPurged ? "Nothing" : <>{x.documents} document{x.documents === 1 ? "" : "s"}{x.hasSensitive ? ", identity and banking details" : ""}</>}</td>
+            <td>{x.employmentPurged && x.payrollPurged ? "" : x.hold
+              ? <><Badge s="On hold" /> <small>{x.hold}</small> <button disabled={busy} onClick={async () => { if (await post({ action: "retention-hold", personId: x.personId })) load(); }}>Lift hold</button></>
+              : <form className="inline" onSubmit={async e => { e.preventDefault(); if (await post({ action: "retention-hold", personId: x.personId, reason: new FormData(e.currentTarget).get("reason") })) load(); }}>
+                  <input name="reason" required minLength={5} maxLength={300} placeholder="Reason to keep" aria-label={`Reason to keep the records of ${x.name}`} /><button disabled={busy}>Hold</button>
+                  {x.openCase && <small>An open HR case also stops removal.</small>}</form>}</td></tr>)}</tbody></table></div>)}
     </div>
   </>);
 }

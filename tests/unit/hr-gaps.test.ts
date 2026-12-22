@@ -89,6 +89,30 @@ describe("expense receipts (U9) and amounts (U10)", () => {
   });
 });
 
+describe("an expense claim needs a receipt before it can be approved", () => {
+  it("approval is refused and not offered until the claimant attaches their own receipt; declining stays possible", async () => {
+    const req = await hr.createRequest(await ctxFor("staff"), { kind: "expense", amount: "150.00", dateFrom: "2026-11-02", details: {} });
+    const seen = async () => (await withFirm(firmId, async tx => hr.listRequests(tx, await ctxFor("director")))).find(r => r.id === req.id)!;
+    expect((await seen()).needsReceipt).toBe(true);
+    expect((await seen()).actions).not.toContain("approve");
+    expect((await seen()).actions).toContain("decline");
+    await expect(hr.decideRequest(await ctxFor("director"), req.id, "approve")).rejects.toThrow(/no receipt yet/);
+    // Somebody else's document cannot be passed off as the receipt (it would open that document to the approver).
+    await expect(hr.attachReceipt(await ctxFor("staff"), req.id, await makeDoc("other", "RECEIPT"))).rejects.toThrow(/Receipt not found/);
+    await hr.attachReceipt(await ctxFor("staff"), req.id, await makeDoc("staff", "RECEIPT"));
+    expect((await seen()).needsReceipt).toBe(false);
+    expect((await seen()).actions).toContain("approve");
+    await hr.decideRequest(await ctxFor("director"), req.id, "approve");
+    // Other request kinds are not affected.
+    const ot = await hr.createRequest(await ctxFor("staff"), { kind: "overtime", hours: 2, dateFrom: "2026-11-02", details: {} });
+    await hr.decideRequest(await ctxFor("director"), ot.id, "approve");
+  });
+  it("a claim with no receipt can still be declined", async () => {
+    const req = await hr.createRequest(await ctxFor("staff"), { kind: "expense", amount: "20.00", dateFrom: "2026-11-02", details: {} });
+    await hr.decideRequest(await ctxFor("director"), req.id, "decline", "No receipt");
+  });
+});
+
 describe("expense receipts are visible to the approver (K1)", () => {
   it("the assigned approver can open the claim's receipt but no other document of the claimant; colleagues cannot", async () => {
     const receipt = await makeDoc("staff", "RECEIPT");

@@ -147,3 +147,7 @@ table.grid tbody:empty::after{content:"Nothing to show yet.";display:block;paddi
 @media (max-width:700px){.formfooter{flex-direction:column;align-items:stretch}.formfooter .primary,.formfooter>span>.primary,form>button.primary,form.inline>button{width:100%;justify-content:center}}
 ul.tree div.node{display:inline-flex;flex-direction:column;padding:8px 12px;border:1px solid #dfe5e2;border-radius:8px;background:#fff}
 @media (max-width:700px){.dirrow{flex-wrap:wrap}.dirrow .grow{flex:1 1 60%}.dirrow a{flex:1 1 100%;padding-left:44px;overflow-wrap:anywhere}}
+/* A file picker that looks like a button (attach a receipt to a claim that is waiting for one). */
+label.filebtn{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border:1px solid #29553d;border-radius:8px;color:#29553d;font-weight:600;cursor:pointer;position:relative}
+label.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+label.filebtn:focus-within{outline:2px solid #29553d;outline-offset:2px}

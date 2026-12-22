@@ -59,6 +59,12 @@ export const people = pgTable("people", {
   reportsToId: uuid("reports_to_id"),
   /** R1: "immediate" sends each email as it happens; "digest" holds them for one daily summary. */
   notifyMode: text("notify_mode").notNull().default("immediate"),
+  /** ADR-14: purge at the end of retention. A hold (dispute, CCMA, claim) stops the purge until HR lifts it. */
+  retentionHoldReason: text("retention_hold_reason"),
+  retentionHoldAt: timestamp("retention_hold_at", { withTimezone: true }),
+  retentionHoldBy: uuid("retention_hold_by"),
+  employmentPurgedAt: timestamp("employment_purged_at", { withTimezone: true }),
+  payrollPurgedAt: timestamp("payroll_purged_at", { withTimezone: true }),
   /** C7: the secretary or assistant who works with this person; callers are pointed to them when the person is away. */
   worksWithId: uuid("works_with_id"),
   jobTitle: text("job_title"),

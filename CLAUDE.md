@@ -20,7 +20,10 @@ Design library: docs 00–11 (Claude Docs). Scope register is locked; do not add
    Nobody approves their own request — enforced in `allowedActions`.
 6. **Append-only tables** (`audit_events`, `access_log`, `leave_ledger`, `acknowledgements`, `workflow_steps`,
    `sign_ins`) are never updated; corrections are new rows. The app role has no UPDATE grant on them and no
-   DELETE anywhere.
+   DELETE grant on any table. The only deletion is the purge at the end of retention (ADR-14): the database
+   functions `pp_purge_person` and `pp_purge_audit` (migration 0013), called from `modules/retention`. Never grant
+   DELETE to the app role and never delete anywhere else. A new table that holds a person's records must be added
+   to `pp_purge_person`; `tests/unit/retention-purge.test.ts` fails until it is.
 7. **Sensitive (class S) data** goes in `person_sensitive`, encrypted with `lib/crypto.ts`; every read writes
    `logAccess()`. Never log personal information; hash identifiers with `hashIdentifier()`.
 8. **Leave maths** (S1) lives in pure functions in `modules/leave/engine/` with no I/O, tested against the
