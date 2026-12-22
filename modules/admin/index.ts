@@ -2,7 +2,8 @@
  * Admin and reporting (doc 06 S4, S12, S14, S16; doc 05 §6; doc 07 §4; doc 08 §3).
  * Dashboard, person file, written particulars, offboarding, audit view, reports, payroll export, "download my information".
  */
-import { recordEmploymentChanges } from "../hr";
+import { profile, recordEmploymentChanges } from "../hr";
+import { needRecentAuth } from "../identity/recent-auth";
 import crypto from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -538,24 +539,64 @@ export async function payrollExport(ctx: Ctx, raw: unknown) {
 // ------------------------------------------------------------------ download my information (POPIA s23, doc 08 §3)
 
 export async function myInformation(ctx: Ctx) {
+  // Identity, tax and banking numbers follow P10: in full only shortly after signing in, masked otherwise.
+  const recent = (() => { try { needRecentAuth(ctx); return true; } catch { return false; } })();
+  const own = await profile(ctx, ctx.person.id, { reveal: recent });
   return withFirm(ctx.firm.id, async tx => {
-    const p = ctx.person;
-    const [contacts, docs, requests, ledger, acks] = await Promise.all([
-      tx.select().from(schema.emergencyContacts).where(eq(schema.emergencyContacts.personId, p.id)),
-      tx.select({ fileName: schema.documents.fileName, status: schema.documents.status, uploadedAt: schema.documents.createdAt }).from(schema.documents).where(eq(schema.documents.personId, p.id)),
-      tx.select().from(schema.leaveRequests).where(eq(schema.leaveRequests.personId, p.id)),
-      tx.select().from(schema.leaveLedger).where(eq(schema.leaveLedger.personId, p.id)),
-      tx.select().from(schema.acknowledgements).where(eq(schema.acknowledgements.personId, p.id)),
+    const p = ctx.person, mine = <T extends { personId: unknown }>(t: T) => eq(t.personId as never, p.id);
+    const [contacts, docs, requests, ledger, acks, hrReqs, creds, reviews, cases, letters, assigned, assets, attendance, events, exits, payroll, flows, people, depts, cats] = await Promise.all([
+      tx.select().from(schema.emergencyContacts).where(mine(schema.emergencyContacts)),
+      tx.select().from(schema.documents).where(mine(schema.documents)),
+      tx.select().from(schema.leaveRequests).where(mine(schema.leaveRequests)),
+      tx.select().from(schema.leaveLedger).where(mine(schema.leaveLedger)),
+      tx.select().from(schema.acknowledgements).where(mine(schema.acknowledgements)),
+      tx.select().from(schema.hrRequests).where(mine(schema.hrRequests)),
+      tx.select().from(schema.credentials).where(mine(schema.credentials)),
+      tx.select().from(schema.reviews).where(mine(schema.reviews)),
+      tx.select().from(schema.hrCases).where(mine(schema.hrCases)),
+      tx.select().from(schema.letters).where(mine(schema.letters)),
+      tx.select().from(schema.assetAssignments).where(mine(schema.assetAssignments)),
+      tx.select().from(schema.assets),
+      tx.select().from(schema.attendanceRecords).where(mine(schema.attendanceRecords)),
+      tx.select().from(schema.employmentEvents).where(mine(schema.employmentEvents)),
+      tx.select().from(schema.offboardings).where(mine(schema.offboardings)),
+      tx.select().from(schema.payrollInputs).where(mine(schema.payrollInputs)),
+      tx.select({ id: schema.workflowInstances.id, state: schema.workflowInstances.state }).from(schema.workflowInstances),
+      tx.select().from(schema.people),
+      tx.select().from(schema.departments),
+      tx.select().from(schema.documentCategories),
     ]);
+    const state = (id: string | null) => flows.find(f => f.id === id)?.state ?? null;
+    const who = (id: string | null) => { const x = people.find(q => q.id === id); return x ? displayName(x) : null; };
     await logAccess(tx, ctx.actor, "my_information", p.id, "export");
     await audit(tx, ctx.actor, "person.download_information", "person", p.id);
     return {
       generatedAt: new Date().toISOString(), firm: ctx.firm.legalName,
-      person: { name: displayName(p), email: p.workEmail, phone: p.phone, title: p.jobTitle, startDate: p.startDate, employmentType: p.employmentType, role: p.role },
+      about: "Everything the People Portal holds about you. Notes HR keeps while handling a case, and a manager's feedback before it is shared with you, are not included."
+        + (recent ? "" : " Identity, tax and bank numbers are masked because you signed in more than 15 minutes ago; sign in again and download once more to see them in full."),
+      person: { name: displayName(p), email: p.workEmail, phone: p.phone, title: p.jobTitle, employeeNo: p.employeeNo, department: depts.find(d => d.id === p.departmentId)?.name ?? null,
+        reportsTo: who(p.reportsToId), startDate: p.startDate, lastWorkingDay: p.lastWorkingDay, employmentType: p.employmentType, role: p.role },
+      identityTaxAndBanking: own.sensitive, nextOfKinAndMedicalAid: own.optional,
       emergencyContacts: contacts.map(c => ({ name: c.name, relationship: c.relationship, phone: c.phone })),
-      documents: docs, leaveRequests: requests.map(r => ({ requestNo: r.requestNo, start: r.startDate, end: r.endDate, days: r.workingDays, note: r.note, reason: r.reasonPrivate })),
+      documents: docs.map(d => ({ category: cats.find(c => c.id === d.categoryId)?.label ?? null, fileName: d.fileName, status: d.status, uploadedAt: d.createdAt, rejectionReason: d.rejectionReason })),
+      leaveRequests: requests.map(r => ({ requestNo: r.requestNo, start: r.startDate, end: r.endDate, days: r.workingDays, status: state(r.workflowInstanceId), note: r.note, reason: r.reasonPrivate })),
       leaveLedger: ledger.map(l => ({ date: l.effectiveDate, kind: l.entryKind, days: l.days, reason: l.reason })),
       acknowledgements: acks.map(a => ({ at: a.acknowledgedAt, documentSha256: a.documentSha256, method: a.method })),
+      requestsAndClaims: hrReqs.map(r => ({ kind: r.kind, title: r.title, from: r.dateFrom, to: r.dateTo, amount: r.amount, hours: r.hours, matterRef: r.matterRef, details: r.details,
+        status: state(r.workflowInstanceId), response: r.response, paidAt: r.paidAt, submittedAt: r.createdAt })),
+      credentials: creds.map(c => ({ kind: c.kind, title: c.title, reference: c.reference, issuedOn: c.issuedOn, expiresOn: c.expiresOn, hours: c.hours, provider: c.provider, verified: !!c.verifiedAt })),
+      // A manager's feedback and rating are the person's to see once the manager has submitted them, as on the Performance page.
+      reviews: reviews.map(r => { const st = state(r.workflowInstanceId), shared = st === "employee_ack" || st === "locked";
+        return { kind: r.kind, period: r.periodLabel, dueDate: r.dueDate, status: st, reviewer: who(r.reviewerId), selfAssessment: r.selfAssessment, goals: r.goals,
+          managerFeedback: shared ? r.managerFeedback : null, rating: shared ? r.rating : null, outcome: shared ? r.outcome : null }; }),
+      // The case and the letters issued to the person; HR's working notes are not the person's record to download.
+      hrCases: cases.map(c => ({ caseNo: c.caseNo, kind: c.kind, status: c.status, openedAt: c.createdAt })),
+      letters: letters.map(l => ({ title: l.title, issuedAt: l.createdAt, text: l.body })),
+      equipment: assigned.map(a => { const x = assets.find(q => q.id === a.assetId); return { tag: x?.tag ?? null, description: x?.description ?? null, assignedAt: a.assignedAt, receiptConfirmedAt: a.receiptConfirmedAt, returnedAt: a.returnedAt }; }),
+      attendance: attendance.map(a => ({ date: a.date, status: a.status, note: a.note })),
+      employmentHistory: events.map(e => ({ kind: e.kind, effectiveDate: e.effectiveDate, summary: e.summary })),
+      leaving: exits.map(o => ({ type: o.type, noticeDate: o.noticeDate, lastWorkingDay: o.lastWorkingDay, exitInterview: o.exitInterview })),
+      payrollChanges: payroll.filter(i => state(i.workflowInstanceId) === "approved").map(i => ({ kind: i.kind, effectiveDate: i.effectiveDate, amount: i.amount, recurring: i.recurring, reference: i.reference })),
     };
   });
 }

@@ -228,3 +228,30 @@ describe("full sensitive numbers need a recent sign-in (P10)", () => {
     await expect(hr.profile(await ctxFor("admin"), ids.staff, { reveal: true })).rejects.toBeInstanceOf(ReauthRequired);
   });
 });
+
+describe("download my information covers everything held about the person (POPIA access)", () => {
+  it("includes requests, credentials, reviews, cases and letters; masks numbers unless signed in recently; leaves out HR's notes and other people", async () => {
+    const { myInformation } = await import("@/modules/admin");
+    await hr.addCredential(await ctxFor("admin"), { personId: ids.staff, kind: "course", title: "Export test course" });
+    await withFirm(firmId, tx => tx.insert(schema.hrCases).values({ firmId, caseNo: "C-EXPORT", personId: ids.staff, kind: "grievance", summary: "Summary held by HR", officerIds: [ids.admin],
+      notes: [{ at: "2026-11-01", by: "HR", text: "PRIVATE WORKING NOTE" }] as never }));
+    const base = await ctxFor("staff");
+    const old = await myInformation(base);
+    expect(Object.keys(old)).toEqual(expect.arrayContaining(["person", "identityTaxAndBanking", "nextOfKinAndMedicalAid", "documents", "leaveRequests", "leaveLedger", "requestsAndClaims",
+      "credentials", "reviews", "hrCases", "letters", "equipment", "attendance", "employmentHistory", "leaving", "payrollChanges"]));
+    expect(old.about).toMatch(/masked because you signed in more than 15 minutes ago/);
+    expect((old.identityTaxAndBanking as Record<string, string>).bankAccount).not.toBe("1234567890");
+    const fresh = await myInformation({ ...base, authAt: Date.now() });
+    expect((fresh.identityTaxAndBanking as Record<string, string>).bankAccount).toBe("1234567890");
+    expect(fresh.about).not.toMatch(/masked/);
+    expect(fresh.requestsAndClaims.some(r => r.kind === "expense" && r.status)).toBe(true);
+    expect(fresh.credentials.map(c => c.title)).toContain("Export test course");
+    expect(fresh.hrCases).toContainEqual(expect.objectContaining({ caseNo: "C-EXPORT", kind: "grievance" }));
+    const text = JSON.stringify(fresh);
+    expect(text).not.toMatch(/PRIVATE WORKING NOTE|Summary held by HR/);
+    // Nobody else's records: a colleague appears nowhere (the person's own manager is named as who they report to).
+    const other = await withFirm(firmId, async tx => (await tx.select().from(schema.people).where(eq(schema.people.id, ids.other)))[0]);
+    expect(text).not.toContain(other.workEmail);
+    expect(text).not.toContain(other.id);
+  });
+});
