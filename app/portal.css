@@ -151,3 +151,4 @@ ul.tree div.node{display:inline-flex;flex-direction:column;padding:8px 12px;bord
 label.filebtn{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border:1px solid #29553d;border-radius:8px;color:#29553d;font-weight:600;cursor:pointer;position:relative}
 label.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
 label.filebtn:focus-within{outline:2px solid #29553d;outline-offset:2px}
+.exportbtns{display:inline-flex;gap:6px;flex-wrap:wrap}

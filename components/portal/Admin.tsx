@@ -1,10 +1,11 @@
 "use client";
 // HR screens (doc 06 S12–S16): people directory + organogram + person file + imports, document review, reports + payroll export, settings, audit.
 import { Fragment, useEffect, useState } from "react";
+import { parseCsv } from "@/lib/xlsx";
 import { Download, FolderCheck, Upload, X } from "lucide-react";
 import { Delegation } from "./Leave";
 import { EmployeeProfile, PayrollChanges, PayrollInputs } from "./Hr";
-import { get, Badge, KIND_LABEL, days, download, longDate, nameOf, range, shortDate, type HrData, type Person, type Post } from "./shared";
+import { Export, get, Badge, KIND_LABEL, days, download, longDate, nameOf, range, shortDate, type HrData, type Person, type Post } from "./shared";
 
 const PATTERNS: [string, number[]][] = [["Mon–Fri", [1, 2, 3, 4, 5]], ["Mon–Thu", [1, 2, 3, 4]], ["Mon–Wed", [1, 2, 3]], ["Tue–Fri", [2, 3, 4, 5]]];
 
@@ -190,7 +191,6 @@ export function Reports({ data, post, busy }: { data: HrData; post: Post; busy: 
   useEffect(() => { get(`view=reports&year=${year}`).then(setR).catch(e => setErr(e.message)); }, [year]);
   const types: string[] = r ? [...new Set<string>(r.byMonth.map((x: any) => x.type))] : [];
   const cell = (t: string, m: number) => r.byMonth.find((x: any) => x.type === t && x.month === m)?.days ?? 0;
-  const toCsv = (rows: any[]) => [Object.keys(rows[0] ?? {}).join(","), ...rows.map(o => Object.values(o).join(","))].join("\n");
   const monthStart = `${data.today.slice(0, 7)}-01`;
   return (<>
     {err && <div className="error">{err}</div>}
@@ -198,13 +198,13 @@ export function Reports({ data, post, busy }: { data: HrData; post: Post; busy: 
       {r && <span className="muted-inline">{r.scope === "firm" ? "Whole firm" : "Your direct reports"}</span>}</div>
     {r && (<>
       <div className="card spaced">
-        <div className="sectiontitle"><h2>Leave taken by month (working days)</h2><button onClick={() => download(`leave-by-month-${year}.csv`, toCsv(r.byMonth))}><Download size={14} /> CSV</button></div>
+        <div className="sectiontitle"><h2>Leave taken by month (working days)</h2><Export name={`leave-by-month-${year}`} sheet={`Leave by month ${year}`} rows={() => [["Leave type", "Month", "Working days"], ...r.byMonth.map((m: any) => [m.type, MONTHS[m.month - 1] ?? m.month, m.days])]} /></div>
         <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Type</th>{MONTHS.map(m => <th key={m} className="num">{m}</th>)}<th className="num">Total</th></tr></thead>
           <tbody>{types.map(t => <tr key={t}><td>{t}</td>{MONTHS.map((_, i) => <td key={i} className="num">{cell(t, i + 1) || ""}</td>)}<td className="num"><b>{MONTHS.reduce((s, _, i) => s + cell(t, i + 1), 0)}</b></td></tr>)}
             {types.length === 0 && <tr><td colSpan={14}>No approved leave in {year}.</td></tr>}</tbody></table></div>
       </div>
       <div className="card spaced">
-        <div className="sectiontitle"><h2>Balances today</h2><button onClick={() => download(`balances-${data.today}.csv`, toCsv(r.balances.map(({ personId, ...x }: any) => x)))}><Download size={14} /> CSV</button></div>
+        <div className="sectiontitle"><h2>Balances today</h2><Export name={`balances-${data.today}`} sheet="Balances" rows={() => [["Person", "Annual now", "Annual by cycle end", "Sick", "Family"], ...r.balances.map((b: any) => [b.name, b.annual, b.annualProjected, b.sick, b.family])]} /></div>
         <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>Person</th><th className="num">Annual now</th><th className="num">Annual by cycle end</th><th className="num">Sick</th><th className="num">Family</th></tr></thead>
           <tbody>{r.balances.map((b: any) => <tr key={b.personId}><td>{b.name}</td><td className="num">{b.annual ?? "—"}</td><td className="num">{b.annualProjected ?? "—"}</td><td className="num">{b.sick ?? "—"}</td><td className="num">{b.family ?? "—"}</td></tr>)}</tbody></table></div>
       </div>
@@ -274,7 +274,7 @@ function LiabilityAndTime({ post, busy, today, monthStart }: { post: Post; busy:
   const fields = (e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); };
   return (<>
     <div className="card spaced">
-      <div className="sectiontitle"><h2>Annual leave owed</h2>{liab && <button onClick={() => download(liab.fileName, liab.csv)}><Download size={14} /> CSV</button>}</div>
+      <div className="sectiontitle"><h2>Annual leave owed</h2>{liab && <Export name={liab.fileName.replace(/\.csv$/, "")} sheet="Annual leave owed" rows={() => parseCsv(liab.csv)} />}</div>
       <p className="muted">Annual leave days owed to each person on a date. The portal reports days; payroll applies each person’s daily rate to value them.</p>
       <form className="inline" onSubmit={async e => { const res = await post({ action: "leave-liability", ...fields(e) }, { reload: false, showError: true }); if (res?.rows) setLiab(res); }}>
         <label>As at<input type="date" name="asAt" required defaultValue={today} /></label>
@@ -288,8 +288,8 @@ function LiabilityAndTime({ post, busy, today, monthStart }: { post: Post; busy:
       </>)}
     </div>
     <div className="card spaced">
-      <div className="sectiontitle"><h2>Record of time worked</h2>{time && <button onClick={() => download(time.fileName, time.csv)}><Download size={14} /> CSV</button>}</div>
-      <p className="muted">One line per person per day, worked out from working days, public holidays, approved leave, recorded absences and approved overtime. Nobody clocks in. The CSV holds the daily lines.</p>
+      <div className="sectiontitle"><h2>Record of time worked</h2>{time && <Export name={time.fileName.replace(/\.csv$/, "")} sheet="Time worked" rows={() => parseCsv(time.csv)} />}</div>
+      <p className="muted">One line per person per day, worked out from working days, public holidays, approved leave, recorded absences and approved overtime. Nobody clocks in. The download holds the daily lines.</p>
       <form className="inline" onSubmit={async e => { const res = await post({ action: "time-record", ...fields(e) }, { reload: false, showError: true }); if (res?.summary) setTime(res); }}>
         <label>From<input type="date" name="from" required defaultValue={monthStart} /></label>
         <label>To<input type="date" name="to" required defaultValue={today} /></label>
@@ -430,7 +430,7 @@ export function Audit({ data }: { data: HrData }) {
         <label>Action<select value={f.action} onChange={e => setF({ ...f, action: e.target.value })}><option value="">All</option>{["leave", "leave_request", "coverage", "person", "document", "onboarding", "ack", "policy", "closure", "delegation", "export", "import", "settings"].map(a => <option key={a}>{a}</option>)}</select></label>
         <label>From<input type="date" value={f.from} onChange={e => setF({ ...f, from: e.target.value })} /></label>
         <label>To<input type="date" value={f.to} onChange={e => setF({ ...f, to: e.target.value })} /></label>
-        <button onClick={() => download(`audit-${data.today}.csv`, ["at,actor,action,subject", ...rows.map(r => `${r.at},${r.actor},${r.action},${r.subjectType}`)].join("\n"))}><Download size={14} /> CSV</button>
+        <Export name={`audit-${data.today}`} sheet="Audit" rows={() => [["at", "actor", "action", "subject"], ...rows.map(r => [r.at, r.actor, r.action, r.subjectType])]} />
       </div>
       {err && <div className="error">{err}</div>}
       <div className="tablewrap" tabIndex={0} role="region" aria-label="Table. Scroll sideways if it is cut off."><table className="grid"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Subject</th><th>Detail</th></tr></thead>
