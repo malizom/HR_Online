@@ -1,6 +1,9 @@
 "use client";
 // Shared types and helpers for the portal screens (design doc 06).
 import { useState } from "react";
+import { Download } from "lucide-react";
+import { csvCell } from "@/lib/csv";
+import { xlsx, type Cell } from "@/lib/xlsx";
 
 export type Role = "admin" | "manager" | "staff" | "viewer";
 export type Person = {
@@ -93,8 +96,8 @@ export function Field({ name, label, type = "text", def = "", req = false, ...re
   return <label>{label}<input name={name} type={type} defaultValue={def} required={req} {...rest} /></label>;
 }
 
-export function download(fileName: string, content: string, mime = "text/csv") {
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+export function download(fileName: string, content: string | Uint8Array, mime = "text/csv") {
+  const url = URL.createObjectURL(new Blob([content as BlobPart], { type: mime }));
   const a = document.createElement("a");
   a.href = url; a.download = fileName; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
@@ -116,4 +119,16 @@ export function usePaged<T>(rows: T[], text: (row: T) => string, size = 25) {
     search: <input className="search" type="search" aria-label="Search" placeholder="Search…" value={q} onChange={e => { setQ(e.target.value); setN(size); }} />,
     more: found.length > n ? <div className="inline"><button onClick={() => setN(n + size)}>Show more</button><small>Showing {n} of {found.length}</small></div> : null,
   };
+}
+
+/**
+ * Q1: every report downloads as CSV or Excel. `rows` has the header first; a function is called only when a button
+ * is pressed. The CSV is escaped and guarded against formulas the same way as the server's exports.
+ */
+export function Export({ name, rows, sheet }: { name: string; rows: Cell[][] | (() => Cell[][]); sheet?: string }) {
+  const get = () => (typeof rows === "function" ? rows() : rows);
+  return (<span className="exportbtns">
+    <button type="button" onClick={() => download(`${name}.csv`, get().map(r => r.map(csvCell).join(",")).join("\n") + "\n")} aria-label={`Download ${sheet ?? name} as CSV`}><Download size={14} /> CSV</button>
+    <button type="button" onClick={() => download(`${name}.xlsx`, xlsx(sheet ?? name, get()), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")} aria-label={`Download ${sheet ?? name} as Excel`}><Download size={14} /> Excel</button>
+  </span>);
 }
