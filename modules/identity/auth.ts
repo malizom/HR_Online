@@ -116,10 +116,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async (req): Promise
         await recordSignIn(firm, email, person.id, "ok", req);
         return true;
       },
-      async jwt({ token, user }) {
+      async jwt({ token, user, profile }) {
         if (user && firm) {
           const p = await findActivePerson(firm, String(user.email));
-          if (p) { token.personId = p.id; token.firmId = firm.id; token.signedInAt = Date.now(); }
+          if (p) {
+            token.personId = p.id; token.firmId = firm.id; token.signedInAt = Date.now();
+            // P10: when the person last entered their credentials. Microsoft reports it as auth_time when the firm's
+            // app registration includes that optional claim; a silent single-sign-on then does not count as recent.
+            const authTime = Number((profile as { auth_time?: number } | undefined)?.auth_time);
+            token.authAt = authTime > 0 ? authTime * 1000 : Date.now();
+          }
         }
         if (typeof token.signedInAt === "number" && Date.now() - token.signedInAt > ABSOLUTE_HOURS * 3_600_000) return null;
         return token;
@@ -127,6 +133,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async (req): Promise
       async session({ session, token }) {
         (session as any).personId = token.personId;
         (session as any).firmId = token.firmId;
+        (session as any).authAt = token.authAt ?? token.signedInAt;
         return session;
       },
     },

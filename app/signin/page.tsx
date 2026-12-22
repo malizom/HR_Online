@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { AuthError } from "next-auth";
 import { currentFirm } from "@/lib/tenancy";
 import { currentCtx } from "@/modules/identity/actor";
+import { RECENT_AUTH_MINUTES } from "@/modules/identity/recent-auth";
 import { demoPersonas, devLoginEnabled, hasEntra, signIn } from "@/modules/identity/auth";
 
 export const dynamic = "force-dynamic";
@@ -13,10 +14,11 @@ async function attempt(provider: string, fields: Record<string, string>) {
   catch (e) { if (e instanceof AuthError) redirect(`/signin?error=${e.type}`); throw e; }
 }
 
-export default async function SignIn({ searchParams }: { searchParams: Promise<{ error?: string; expired?: string }> }) {
+export default async function SignIn({ searchParams }: { searchParams: Promise<{ error?: string; expired?: string; reauth?: string }> }) {
   const firm = await currentFirm();
-  if (firm && (await currentCtx())) redirect("/");
-  const { error, expired } = await searchParams;
+  const { error, expired, reauth } = await searchParams;
+  // P10: someone already signed in comes here to confirm it is them before the full sensitive numbers are shown.
+  if (firm && !reauth && (await currentCtx())) redirect("/");
   const entra = await hasEntra(firm);
   const dev = devLoginEnabled();
   const personas = firm ? await demoPersonas(firm) : [];
@@ -31,11 +33,15 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
         {!firm ? <p>This address is not connected to a People portal.</p> : <>
           <p>Sign in with your {firm.displayName} Microsoft 365 account. Access is limited to staff listed by HR.</p>
           {expired && !error && <div role="status" className="muted">You were signed out after a period without activity. Sign in again to continue.</div>}
+          {reauth && !error && <div role="status" className="muted">Sign in again to confirm it is you. Full identity, tax and banking numbers are shown only for {RECENT_AUTH_MINUTES} minutes after you sign in.</div>}
           {error && <div role="alert" className="error">
             {error === "AccessDenied" ? "Your account isn't on the staff list yet. Ask HR to add your email." : personas.length ? "Sign-in failed — check the access code." : "Sign-in failed. Please try again."}
           </div>}
           {entra && (
-            <form action={async () => { "use server"; await signIn("microsoft-entra-id", { redirectTo: "/" }); }}>
+            <form action={reauth
+              // prompt=login makes Microsoft ask for the password again instead of signing in silently.
+              ? async () => { "use server"; await signIn("microsoft-entra-id", { redirectTo: "/" }, { prompt: "login" }); }
+              : async () => { "use server"; await signIn("microsoft-entra-id", { redirectTo: "/" }); }}>
               <button className="primary" type="submit">Continue with Microsoft 365</button>
             </form>
           )}

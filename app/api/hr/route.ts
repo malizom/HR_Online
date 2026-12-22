@@ -23,6 +23,7 @@ import { acknowledge, leaveLiability, timeRecord, startingSoon, retentionReview,
 import { addHoliday, applyClosure, changePolicy, createDelegation, listDelegations, previewClosure, revokeDelegation, setRoute, settingsView, updateBranding } from "@/modules/settings";
 import { runImport } from "@/modules/imports";
 import * as hr from "@/modules/hr";
+import { ReauthRequired } from "@/modules/identity/recent-auth";
 import { setRetentionHold } from "@/modules/retention";
 import { can, navFor } from "@/modules/permissions";
 import { normaliseHost } from "@/lib/tenancy";
@@ -35,6 +36,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const fail = (e: unknown) => {
+  if (e instanceof ReauthRequired) return NextResponse.json({ error: e.message, code: e.code }, { status: e.status });
   if (e instanceof UserError) return NextResponse.json({ error: e.message }, { status: e.status });
   // A malformed id (not a UUID) is a "not found", not a server fault.
   const code = (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
