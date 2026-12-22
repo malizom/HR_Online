@@ -138,7 +138,7 @@ async function state(ctx: Ctx) {
     });
     const meRow = peopleRows.find(r => r.p.id === ctx.person.id);
     return {
-      directory: isViewer ? [] : await directory(tx), allDepartments: isAdmin ? await allDepartments(tx) : [],
+      directory: isViewer ? [] : await directory(tx, today), allDepartments: isAdmin ? await allDepartments(tx) : [],
       onboardingCategories: isAdmin ? await onboardingCategories(tx) : [],
       me: { ...shape(ctx.person, meRow?.dept ?? null), isManager: ctx.isManager, directReports: reports.length, notifyMode: ctx.person.notifyMode },
       people: peopleRows.map(r => shape(r.p, r.dept)),

@@ -2,7 +2,7 @@
 // Full employee profile (D1–D3) and the later-release screens (E–N), each labelled with its planned release in the demo.
 import { Fragment, useEffect, useState } from "react";
 import { Download, Eye, EyeOff, Printer, X } from "lucide-react";
-import { ACTION_LABEL, Badge, Rel, STATE_LABEL, download, get, longDate, range, usePaged, shortDate, type HrData, type Post } from "./shared";
+import { Rich, ACTION_LABEL, Badge, Rel, STATE_LABEL, download, get, longDate, range, usePaged, shortDate, type HrData, type Post } from "./shared";
 
 const st = (s: string) => STATE_LABEL[s] ?? s.replace(/_/g, " ");
 const money = (n: unknown) => (n == null ? "—" : `R ${Number(n).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -10,11 +10,6 @@ const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("en-ZA
 const form = (e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries([...new FormData(e.currentTarget).entries()].filter(([, v]) => v !== "")) as Record<string, string>; };
 
 /** Letters are plain text with **bold**; rendered without HTML injection. */
-function Rich({ text }: { text: string }) {
-  return <>{text.split("\n").map((line, i) => (
-    <Fragment key={i}>{line.split(/(\*\*[^*]+\*\*)/).map((part, j) => part.startsWith("**") ? <b key={j}>{part.slice(2, -2)}</b> : part)}<br /></Fragment>
-  ))}</>;
-}
 
 export function LetterModal({ id, close }: { id: string; close: () => void }) {
   const [l, setL] = useState<any>(null);
@@ -211,15 +206,15 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
             <tbody>{p.documents.map((d: any) => <tr key={d.id}><td>{d.label}</td><td><a href={`/api/hr?file=${d.id}`}>{d.name}</a></td><td>{shortDate(d.uploaded)}</td><td><Badge s={d.status[0].toUpperCase() + d.status.slice(1)} /></td></tr>)}</tbody></table></div>
           {self && (
             <div className="inline">
-              <span>Add a document:</span>
-              {[["CONTRACT", "Signed contract"], ["CERT", "Certificate"], ["Qualifications", "Qualification"]].map(([cat, label]) => (
+              <span>Add or replace a document:</span>
+              {[...data.categories.filter(c => c.appliesWhen !== "admitted" || data.me.admitted).map(c => [c.code, c.label]), ["CONTRACT", "Signed contract"], ["CERT", "Certificate"]].map(([cat, label]) => (
                 <label className="upload" key={cat}>{label}<input type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={busy} onChange={async ev => {
                   const f = ev.target.files?.[0]; ev.target.value = ""; if (!f) return; const fd = new FormData(); fd.set("file", f); fd.set("category", cat); if (await post(fd)) load();
                 }} /></label>
               ))}
             </div>
           )}
-          <p className="muted-inline">Contracts, amendments, NDAs and restraints are filed here (G1) <Rel r="R2" />. HR verifies each upload.</p>
+          <p className="muted-inline">Contracts, amendments, NDAs and restraints are filed here (G1) <Rel r="R2" />. HR verifies each upload. If your bank, ID or qualifications change, upload the new copy here; HR is told and reviews it.</p>
           <h3>Issued for acknowledgement <Rel r="R2" /></h3>
           {p.agreements.length === 0 && <p className="muted">Nothing issued.</p>}
           {p.agreements.map((a: any) => (
@@ -401,7 +396,7 @@ export function Requests({ data, post, busy }: { data: HrData; post: Post; busy:
       {paged.shown.map(r => (
         <div className="listrow wrap" key={r.id}>
           <div className="grow">
-            <b>{r.kindLabel}</b> · {r.title}{tab !== "Mine" && <> · <b>{r.name}</b></>}
+            <b>{r.kindLabel}</b>{r.title && r.title !== r.kindLabel && <> · {r.title}</>}{tab !== "Mine" && <> · <b>{r.name}</b></>}
             <p>{r.dateFrom ? range(r.dateFrom, r.dateTo ?? r.dateFrom) : shortDate(r.created)}{r.hours ? ` · ${r.hours} h` : ""}{r.amount ? ` · ${money(r.amount)}` : ""}{r.matterRef ? ` · ${r.matterRef}` : ""}
               {Object.entries(r.details).filter(([k]) => !["mode"].includes(k)).map(([k, v]) => ` · ${v}`).join("")}</p>
             <small>{["approved", "declined", "completed", "paid", "cancelled"].includes(r.state) ? "" : `With ${r.assignee}`}{r.response ? ` · HR: ${r.response}` : ""}</small>

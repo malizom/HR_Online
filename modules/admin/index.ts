@@ -39,7 +39,7 @@ export async function adminDashboard(tx: Tx, ctx: Ctx) {
     tx.execute(sql`select count(*)::int n from workflow_instances where definition_key = 'leave_request' and state in ('pending_approval','awaiting_cover')`).then(num),
     tx.execute(sql`select coalesce(extract(day from now() - min(created_at)), 0)::int n from workflow_instances where definition_key = 'leave_request' and state = 'pending_approval'`).then(num),
     tx.execute(sql`select count(*)::int n from people where onboarding_status = 'in_review'`).then(num),
-    tx.execute(sql`select count(*)::int n from documents where status = 'pending'`).then(num),
+    tx.execute(sql`select count(*)::int n from documents d join document_categories c on c.id = d.category_id where d.status = 'pending' and c.code <> 'RECEIPT'`).then(num),
     tx.execute(sql`select count(*)::int n from coverage_requests c join leave_requests r on r.id = c.leave_request_id join workflow_instances w on w.id = r.workflow_instance_id
       where w.state = 'approved' and c.handover_confirmed_at is null and r.start_date between ${today} and ${addDays(today, 7)}`).then(num),
     tx.execute(sql`select count(*)::int n from notifications where status = 'failed' and created_at > now() - interval '7 days'`).then(num),

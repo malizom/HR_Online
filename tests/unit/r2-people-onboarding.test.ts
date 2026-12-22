@@ -106,6 +106,13 @@ describe("pre-start onboarding (A11)", () => {
     const p = (await ctxFor("starter")).person;
     expect([p.onboardingStatus, p.employmentStatus]).toEqual(["complete", "pre_start"]);
     await expect(requestLeave(await ctxFor("starter"), { type: "family", start: "2026-11-10", end: "2026-11-10" }, "http://x/")).rejects.toThrow(/before your first day/);
+    // The preview gives the same reason, so the person is not told only that their balance is short.
+    const { previewLeave } = await import("@/modules/leave");
+    expect((await previewLeave(await ctxFor("starter"), { type: "annual", start: "2026-11-11", end: "2026-11-12" })).validation).toMatchObject({ ok: false, error: expect.stringMatching(/before your first day/) });
+    // Not in the directory until the first day.
+    const { directory } = await import("@/modules/people");
+    const listed = async (today: string) => (await withFirm(firmId, tx => directory(tx, today))).some(d => d.id === ids.starter);
+    expect([await listed("2026-11-03"), await listed("2027-01-01")]).toEqual([false, true]);
     // Not on the roster for a week before they start; shown as not started earlier in their first week.
     expect((await hr.roster(await ctxFor("reception"), "2026-11-02")).people.map(r => r.id)).not.toContain(ids.starter);
     expect((await activateStarters(firmId, "2026-11-15")).started).toBe(0);
@@ -150,7 +157,7 @@ describe("global search (R4)", () => {
 describe("design doc 06: directory for everyone, departments in settings", () => {
   it("the directory shows who works here and nothing personal", async () => {
     const { directory } = await import("@/modules/people");
-    const rows = await withFirm(firmId, tx => directory(tx));
+    const rows = await withFirm(firmId, tx => directory(tx, "2026-11-03"));
     const names = rows.map(r => r.name);
     expect(names).toEqual(expect.arrayContaining(["Zinhle Dlamini", "Kagiso Colleague", "Mpho Manager"]));
     expect(names).not.toContain("Lerato Leaver");            // has left

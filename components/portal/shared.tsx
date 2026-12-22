@@ -1,6 +1,6 @@
 "use client";
 // Shared types and helpers for the portal screens (design doc 06).
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Download } from "lucide-react";
 import { csvCell } from "@/lib/csv";
 import { xlsx, type Cell } from "@/lib/xlsx";
@@ -132,4 +132,13 @@ export function Export({ name, rows, sheet }: { name: string; rows: Cell[][] | (
     <button type="button" onClick={() => download(`${name}.csv`, get().map(r => r.map(csvCell).join(",")).join("\n") + "\n")} aria-label={`Download ${sheet ?? name} as CSV`}><Download size={14} /> CSV</button>
     <button type="button" onClick={() => download(`${name}.xlsx`, xlsx(sheet ?? name, get()), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")} aria-label={`Download ${sheet ?? name} as Excel`}><Download size={14} /> Excel</button>
   </span>);
+}
+
+/** Issued documents and letters are stored as light markdown: "# heading" lines and **bold**. Shown as text, never as HTML. */
+export function Rich({ text }: { text: string }) {
+  const bold = (line: string) => line.split(/(\*\*[^*]+\*\*)/).map((part, j) => part.startsWith("**") ? <b key={j}>{part.slice(2, -2)}</b> : part);
+  return <>{text.split("\n").map((line, i) => {
+    const h = line.match(/^#{1,3}\s+(.*)$/);
+    return <Fragment key={i}>{h ? <b>{h[1]}</b> : bold(line)}<br /></Fragment>;
+  })}</>;
 }

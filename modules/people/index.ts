@@ -113,11 +113,10 @@ async function assertPerson(tx: Tx, id: string) {
  * report to. Nothing personal: no phone numbers, start dates, employee numbers or status. People still onboarding and
  * people who have left are not listed.
  */
-export async function directory(tx: Tx) {
+export async function directory(tx: Tx, today: string) {
   const depts = new Map((await tx.select().from(schema.departments)).map(d => [d.id, d.name]));
   const rows = await tx.select().from(schema.people).where(and(eq(schema.people.status, "active"), isNull(schema.people.deactivatedAt), eq(schema.people.onboardingStatus, "complete")))
     .orderBy(asc(schema.people.lastName), asc(schema.people.firstName));
-  const today = new Date().toISOString().slice(0, 10);
   return rows.filter(p => p.role !== "viewer" && (!p.startDate || p.startDate <= today))
     .map(p => ({ id: p.id, name: displayName(p), title: p.jobTitle ?? "", department: depts.get(p.departmentId ?? "") ?? "", email: p.workEmail, reportsToId: p.reportsToId }));
 }

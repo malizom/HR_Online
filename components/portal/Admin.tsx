@@ -159,7 +159,9 @@ export function People({ data, post, busy, openAdd }: { data: HrData; post: Post
 }
 
 export function DocumentReview({ data, post, busy }: { data: HrData; post: Post; busy: boolean }) {
-  const docs = data.documents.filter(d => d.status !== "Superseded");
+  // An expense receipt is checked by whoever decides the claim; it is not a staff-file document for HR to verify.
+  const docs = data.documents.filter(d => d.status !== "Superseded" && d.category !== "RECEIPT");
+  const catLabel = (code: string) => data.categories.find(c => c.code === code)?.label ?? ({ CONTRACT: "Employment contract", CERT: "Certificate", MEDCERT: "Medical certificate", AMENDMENT: "Contract amendment", NDA: "Confidentiality undertaking", RESTRAINT: "Restraint of trade" } as Record<string, string>)[code] ?? code;
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const pending = docs.filter(d => d.status === "Pending");
   return (
@@ -169,7 +171,7 @@ export function DocumentReview({ data, post, busy }: { data: HrData; post: Post;
       {pending.length === 0 && <div className="empty"><FolderCheck size={35} /><h3>No documents awaiting review</h3><p>Staff uploads will appear here.</p></div>}
       {[...pending, ...docs.filter(d => d.status !== "Pending")].map(d => (
         <div className="listrow" key={d.id}>
-          <div className="grow"><b>{d.category} · {data.people.find(p => p.owner === d.owner)?.name || d.owner}</b><p><a href={"/api/hr?file=" + d.id}>{d.name}</a></p>{d.reason && <small>Rejected: {d.reason}</small>}{d.replacement && <small>Replaces an earlier copy. This person is already onboarded and stays so while you review.</small>}</div>
+          <div className="grow"><b>{catLabel(d.category)} · {data.people.find(p => p.owner === d.owner)?.name || d.owner}</b><p><a href={"/api/hr?file=" + d.id}>{d.name}</a></p>{d.reason && <small>Rejected: {d.reason}</small>}{d.replacement && <small>Replaces an earlier copy. This person is already onboarded and stays so while you review.</small>}</div>
           <Badge s={d.status} />
           {d.status === "Pending" && (<>
             <button disabled={busy} onClick={() => post({ action: "document", id: d.id, status: "Verified" })}>Verify</button>
