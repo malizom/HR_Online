@@ -51,8 +51,11 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
   const [reveal, setReveal] = useState(false);
   const [err, setErr] = useState("");
   const [letter, setLetter] = useState<string | null>(null);
-  const load = (rv = reveal) => get(`view=profile&id=${id}${rv ? "&reveal=1" : ""}`).then(setP).catch(e => setErr(e.message));
-  useEffect(() => { setTab("Overview"); setReveal(false); load(false); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [reauth, setReauth] = useState("");
+  // P10: the full numbers need a recent sign-in. When it is too old the profile stays as it is and the person is asked to sign in again.
+  const load = (rv = reveal) => get(`view=profile&id=${id}${rv ? "&reveal=1" : ""}`).then(d => { setP(d); setReauth(""); })
+    .catch(e => { if (e.code === "reauth") { setReveal(false); setReauth(e.message); } else setErr(e.message); });
+  useEffect(() => { setTab("Overview"); setReveal(false); setReauth(""); load(false); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (body: Record<string, unknown>) => { const r = await post(body); if (r) await load(); return r; };
   const isAdmin = data.me.role === "admin", self = id === data.me.id;
   if (err) return <div className="error">{err}</div>;
@@ -132,6 +135,7 @@ export function EmployeeProfile({ id, data, post, busy, hrFile }: { id: string; 
         <section className="card">
           <div className="sectiontitle"><h3>Identity, tax and banking</h3>
             {p.canSeePrivate && <button onClick={() => { setReveal(!reveal); load(!reveal); }}>{reveal ? <><EyeOff size={14} /> Hide</> : <><Eye size={14} /> Show full numbers</>}</button>}</div>
+          {reauth && <div className="error" role="alert">{reauth} <a href="/signin?reauth=1">Sign in again</a></div>}
           {!p.canSeePrivate ? <p className="muted">Only the person and HR can see this.</p> : (<>
             <dl className="kv">
               <dt>ID number</dt><dd>{p.sensitive.idNumber || "—"}</dd><dt>Passport</dt><dd>{p.sensitive.passportNo || "—"}</dd>

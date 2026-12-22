@@ -15,6 +15,7 @@ import type { Person } from "@/db/schema";
 import { audit, logAccess } from "../audit";
 import { can } from "../permissions";
 import type { Ctx } from "../identity/actor";
+import { needRecentAuth } from "../identity/recent-auth";
 import { displayName } from "../people";
 import { NOTIFY_MODES, enqueue } from "../notifications";
 import { allowedActions, getInstance, startWorkflow, transition } from "../workflow/engine";
@@ -127,6 +128,8 @@ export async function profile(ctx: Ctx, personId: string, opts: { reveal?: boole
     const caseOfficer = await isCaseOfficerFor(tx, ctx, p.id);
 
     // Class S (doc 08 §2): owner and HR only; masked unless revealed; every reveal is access-logged.
+    // P10: revealing the full numbers needs a recent sign-in, so an unattended, unlocked session does not expose them.
+    if (opts.reveal && seesPrivate) needRecentAuth(ctx);
     let sensitive: Record<string, string> | null = null;
     if (seesPrivate) {
       const [s] = await tx.select().from(schema.personSensitive).where(eq(schema.personSensitive.personId, p.id));

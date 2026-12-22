@@ -54,7 +54,7 @@ export const get = async (q: string) => {
   const r = await fetch(`/api/hr?${q}`);
   if (r.status === 401) { window.location.assign("/signin?expired=1"); throw new Error("You have been signed out."); }
   const j = await r.json().catch(() => ({ error: "The portal could not be reached. Check your connection and try again." }));
-  if (!r.ok) throw new Error(j.error ?? "Something went wrong. Please try again.");
+  if (!r.ok) throw Object.assign(new Error(j.error ?? "Something went wrong. Please try again."), { code: j.code as string | undefined });
   return j;
 };
 export const STATE_LABEL: Record<string, string> = {

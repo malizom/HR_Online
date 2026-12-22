@@ -9,13 +9,14 @@ import type { Person } from "@/db/schema";
 import type { Actor } from "../audit";
 import { auth } from "./auth";
 
-export interface Ctx { firm: Firm; person: Person; actor: Actor; isManager: boolean }
+export interface Ctx { firm: Firm; person: Person; actor: Actor; isManager: boolean; /** When the person last proved who they are (ms). Absent = unknown, treated as not recent. */ authAt?: number }
+
 
 export async function currentCtx(): Promise<Ctx | null> {
   const firm = await currentFirm();
   if (!firm) return null;
   const session = await auth();
-  const s = session as unknown as { personId?: string; firmId?: string } | null;
+  const s = session as unknown as { personId?: string; firmId?: string; authAt?: number } | null;
   if (!s?.personId || s.firmId !== firm.id) return null;
 
   return withFirm(firm.id, async tx => {
@@ -24,7 +25,7 @@ export async function currentCtx(): Promise<Ctx | null> {
     if (!person) return null;
     const [report] = await tx.select({ id: schema.people.id }).from(schema.people).where(eq(schema.people.reportsToId, person.id)).limit(1);
     return {
-      firm, person, isManager: !!report || person.role === "manager",
+      firm, person, isManager: !!report || person.role === "manager", authAt: typeof s.authAt === "number" ? s.authAt : undefined,
       actor: { firmId: firm.id, personId: person.id, kind: "person" as const },
     };
   });

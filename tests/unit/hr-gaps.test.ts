@@ -211,3 +211,20 @@ describe("attendance (U1) and reactivation (U7)", () => {
     expect(ev.map(e => e.kind)).toContain("reactivation");
   });
 });
+
+describe("full sensitive numbers need a recent sign-in (P10)", () => {
+  it("masked details are always available; revealing them is refused once the sign-in is older than 15 minutes or unknown", async () => {
+    const { ReauthRequired } = await import("@/modules/identity/recent-auth");
+    await hr.updateSensitive(await ctxFor("admin"), ids.staff, { bankName: "Test Bank", bankAccount: "1234567890" });
+    const base = await ctxFor("staff");
+    const masked = await hr.profile(base, ids.staff);
+    expect(masked.revealed).toBe(false);
+    expect(masked.sensitive?.bankAccount).not.toBe("1234567890");
+    await expect(hr.profile(base, ids.staff, { reveal: true })).rejects.toBeInstanceOf(ReauthRequired);                                          // unknown
+    await expect(hr.profile({ ...base, authAt: Date.now() - 16 * 60_000 }, ids.staff, { reveal: true })).rejects.toThrow(/sign in again/);      // too old
+    const shown = await hr.profile({ ...base, authAt: Date.now() - 14 * 60_000 }, ids.staff, { reveal: true });
+    expect(shown.sensitive?.bankAccount).toBe("1234567890");
+    // HR is held to the same rule when opening someone else's numbers; a colleague is never asked to sign in again because they may not see them at all.
+    await expect(hr.profile(await ctxFor("admin"), ids.staff, { reveal: true })).rejects.toBeInstanceOf(ReauthRequired);
+  });
+});
