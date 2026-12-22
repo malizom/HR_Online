@@ -152,3 +152,48 @@ describe("retention (P4, N6)", () => {
     expect(r.schedule.find(s => s.class === "employment_record")).toMatchObject({ years: 7, minimumYears: 3 });
   });
 });
+
+describe("email wording (doc 06 S15)", () => {
+  it("lists every email with its standard wording and fill-in fields", async () => {
+    const { emailWordings } = await import("@/modules/settings");
+    const { templateCatalogue } = await import("@/modules/notifications");
+    await expect(emailWordings(await ctxFor("manager"))).rejects.toThrow(/Only HR/);
+    const list = await emailWordings(await ctxFor("admin"));
+    expect(list.length).toBe(templateCatalogue().length);
+    expect(list.every(t => t.name !== t.key && t.when)).toBe(true);                 // every email is described in plain words
+    const cancelled = list.find(t => t.key === "leave.cancelled")!;
+    expect(cancelled).toMatchObject({ custom: false, fields: ["end", "requester", "start", "type"], subject: "Leave cancelled: {requester}" });
+    // The decide-from-email links are added by the portal and are not something HR types.
+    expect(list.find(t => t.key === "leave.submitted")!.fields).not.toContain("approveLink");
+  });
+  it("refuses fields the email does not have, a missing link, and anyone but HR", async () => {
+    const { saveEmailWording } = await import("@/modules/settings");
+    const admin = await ctxFor("admin");
+    await expect(saveEmailWording(await ctxFor("staff"), { key: "leave.cancelled", subject: "x", text: "y" })).rejects.toThrow(/Only HR/);
+    await expect(saveEmailWording(admin, { key: "leave.cancelled", subject: "Cancelled", text: "Dear {salary}" })).rejects.toThrow(/has no \{salary\}.*\{requester\}/);
+    await expect(saveEmailWording(admin, { key: "leave.submitted", subject: "Leave", text: "{requester} wants leave." })).rejects.toThrow(/Keep \{link\}/);
+    await expect(saveEmailWording(admin, { key: "leave.cancelled", subject: "", text: "y" })).rejects.toThrow(/subject and a message/);
+    await expect(saveEmailWording(admin, { key: "no.such", subject: "x", text: "y" })).rejects.toThrow(/Unknown email/);
+  });
+  it("sends the firm's wording, keeps the decision links, and goes back to the standard wording on reset", async () => {
+    const { emailWordings, saveEmailWording } = await import("@/modules/settings");
+    const { render } = await import("@/modules/notifications");
+    const admin = await ctxFor("admin");
+    await saveEmailWording(admin, { key: "leave.cancelled", subject: "MVR: {requester} cancelled leave", text: "Good day\n\n{requester} has cancelled {type} leave ({start} to {end}).\n\nKind regards\nHR" });
+    expect((await emailWordings(admin)).find(t => t.key === "leave.cancelled")).toMatchObject({ custom: true, subject: "MVR: {requester} cancelled leave" });
+    await queue("wording-1", "other");
+    mail.sent.length = 0;
+    await dispatchDue(await firmRow());
+    expect(mail.sent.find(m => m.subject.includes("wording-1"))).toMatchObject({ subject: "MVR: wording-1 cancelled leave", text: "Good day\n\nwording-1 has cancelled annual leave (1 Dec to 2 Dec).\n\nKind regards\nHR" });
+    // An approver's links survive any rewording, and an optional line with nothing to say is dropped.
+    const own = { subject: "Leave for {requester}", text: "Please decide.\nComment: {comment}\n{link}" };
+    const out = render("leave.submitted", { requester: "Ivan", link: "http://p/", approveLink: "http://p/a", declineLink: "http://p/d" }, own);
+    expect(out.text).toBe("Please decide.\nhttp://p/\n\nOr decide without signing in (links valid for 7 days):\nApprove: http://p/a\nDecline: http://p/d");
+    await saveEmailWording(admin, { key: "leave.cancelled", reset: true });
+    expect((await emailWordings(admin)).find(t => t.key === "leave.cancelled")).toMatchObject({ custom: false, subject: "Leave cancelled: {requester}" });
+    await queue("wording-2", "other");
+    mail.sent.length = 0;
+    await dispatchDue(await firmRow());
+    expect(mail.sent.find(m => m.subject.includes("wording-2"))!.subject).toBe("Leave cancelled: wording-2");
+  });
+});

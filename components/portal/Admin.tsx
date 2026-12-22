@@ -231,6 +231,39 @@ export function Reports({ data, post, busy }: { data: HrData; post: Post; busy: 
 }
 
 /** P4/N6: how long records are kept after someone leaves, and who has reached the end of a period. Nothing is removed here. */
+/** Doc 06 S15: the firm's own wording for each email the portal sends. */
+function EmailWording({ post, busy }: { post: Post; busy: boolean }) {
+  const [list, setList] = useState<any[] | null>(null);
+  const [err, setErr] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const load = () => get("view=email-wording").then(setList).catch(e => setErr(e.message));
+  useEffect(() => { load(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (err) return <div className="card"><p className="error">{err}</p></div>;
+  if (!list) return <div className="card"><p className="muted">Loading…</p></div>;
+  return (
+    <div className="card">
+      <h2>Email wording</h2>
+      <p className="muted">Every email the portal sends has standard wording. You can put any of them in the firm’s own words. Words in curly brackets, such as {"{requester}"}, are filled in when the email is sent; each email lists the ones it has. The links an approver uses to decide from the email are added automatically.</p>
+      {list.map(t => (
+        <div key={t.key} className="wording">
+          <div className="listrow wrap">
+            <span className="grow"><b>{t.name}</b>{t.custom && <> <Badge s="Your wording" /></>}<br /><small>{t.when}</small></span>
+            <button aria-expanded={open === t.key} onClick={() => setOpen(open === t.key ? null : t.key)}>{open === t.key ? "Close" : "Edit"}</button>
+          </div>
+          {open === t.key && (
+            <form key={t.key + t.custom + t.subject} className="stack" onSubmit={async e => { e.preventDefault(); const fd = new FormData(e.currentTarget);
+              if (await post({ action: "email-wording", key: t.key, subject: fd.get("subject"), text: fd.get("text") }, { reload: false, showError: true })) load(); }}>
+              <label>Subject<input name="subject" defaultValue={t.subject} required maxLength={150} /></label>
+              <label>Message<textarea name="text" defaultValue={t.text} required maxLength={3000} rows={Math.min(14, Math.max(5, t.text.split("\n").length + 2))} /></label>
+              <p className="muted-inline">{t.fields.length ? <>You can use: {t.fields.map((f: string) => `{${f}}`).join("  ")}</> : "This email has no fill-in fields."}</p>
+              <div className="formfooter"><span>{t.custom ? "The standard wording is kept and can be restored." : "This is the standard wording."}</span>
+                <span className="inline">{t.custom && <button type="button" disabled={busy} onClick={async () => { if (await post({ action: "email-wording", key: t.key, reset: true }, { reload: false, showError: true })) load(); }}>Use the standard wording</button>}
+                  <button className="primary" disabled={busy}>Save wording</button></span></div>
+            </form>)}
+        </div>))}
+    </div>);
+}
+
 function Retention({ post, busy }: { post: Post; busy: boolean }) {
   const [r, setR] = useState<any>(null);
   const [err, setErr] = useState("");
@@ -312,9 +345,33 @@ export function Settings({ data, post, busy }: { data: HrData; post: Post; busy:
   if (!s) return null;
   const top = data.people.filter(p => !p.reportsToId);
   return (<>
-    <div className="tabs">{["Leave policies", "Holidays & closures", "Approval routes", "Delegations", "Departments", "Branding", "Records retention"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
+    <div className="tabs">{["Leave policies", "Holidays & closures", "Approval routes", "Delegations", "Departments", "Onboarding documents", "Email wording", "Branding", "Records retention"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
 
     {tab === "Records retention" && <Retention post={post} busy={busy} />}
+    {tab === "Email wording" && <EmailWording post={post} busy={busy} />}
+    {tab === "Onboarding documents" && (
+      <div className="card">
+        <h2>Documents every new starter uploads</h2>
+        <p className="muted">A new starter cannot submit onboarding until each document asked for here is uploaded. Adding one does not send people who have finished onboarding back. Unticking “Ask for it” stops asking and keeps the copies already uploaded.</p>
+        {data.onboardingCategories.map(c => (
+          <form key={c.id + c.label + c.isRequired + c.appliesWhen + c.description} className="catrow" onSubmit={e => { e.preventDefault(); const fd = new FormData(e.currentTarget);
+            post({ action: "document-category", id: c.id, label: fd.get("label"), description: fd.get("description"), appliesWhen: fd.get("appliesWhen"), isRequired: fd.get("isRequired") === "on" }); }}>
+            <label>Name<input name="label" defaultValue={c.label} required minLength={2} maxLength={60} /></label>
+            <label className="grow">What to upload<input name="description" defaultValue={c.description} maxLength={200} /></label>
+            <label>Who<select name="appliesWhen" defaultValue={c.appliesWhen}><option value="all">Everyone</option><option value="admitted">Admitted attorneys</option></select></label>
+            <label className="check"><input type="checkbox" name="isRequired" defaultChecked={c.isRequired} /> Ask for it</label>
+            <small>{c.documents} uploaded</small>
+            <button disabled={busy}>Save</button>
+          </form>))}
+        <h3>Add a document</h3>
+        <form className="catrow" onSubmit={async e => { e.preventDefault(); const el = e.currentTarget, fd = new FormData(el);
+          if (await post({ action: "document-category", label: fd.get("label"), description: fd.get("description"), appliesWhen: fd.get("appliesWhen"), isRequired: true })) el.reset(); }}>
+          <label>Name<input name="label" required minLength={2} maxLength={60} placeholder="Police clearance" /></label>
+          <label className="grow">What to upload<input name="description" maxLength={200} placeholder="Certificate issued in the last six months" /></label>
+          <label>Who<select name="appliesWhen" defaultValue="all"><option value="all">Everyone</option><option value="admitted">Admitted attorneys</option></select></label>
+          <button className="primary" disabled={busy}>Add document</button>
+        </form>
+      </div>)}
     {tab === "Departments" && (
       <div className="card">
         <h2>Departments</h2>

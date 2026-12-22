@@ -37,6 +37,7 @@ export type HrData = {
   delegations: { id: string; delegatorId: string; delegateId: string; start: string; end: string }[];
   directory: { id: string; name: string; title: string; department: string; email: string; reportsToId: string | null }[];
   allDepartments: { id: string; name: string; isActive: boolean; people: number }[];
+  onboardingCategories: { id: string; code: string; label: string; description: string; appliesWhen: string; isRequired: boolean; documents: number }[];
   dashboard: Record<string, any> | null; team: { approvalsWaiting: number; oldestDays: number; teamAwayThisWeek: number; teamSize: number } | null;
   demo?: boolean; settings: any; emergencyContact: { name: string; relationship: string; phone: string } | null;
   // Later releases (R2/R3)

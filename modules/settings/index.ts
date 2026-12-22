@@ -10,6 +10,7 @@ import { audit } from "../audit";
 import { can } from "../permissions";
 import type { Ctx } from "../identity/actor";
 import { displayName } from "../people";
+import { ownWordings, templateCatalogue } from "../notifications";
 import { cycleFor, workingDays, addDays, type PolicyRow } from "../leave/engine";
 import { ACTIVE, holidaysBetween, loadPolicies, todayIn } from "../leave";
 import { isRealDate } from "@/lib/csv";
@@ -206,5 +207,75 @@ export async function revokeDelegation(ctx: Ctx, id: string) {
     await tx.execute(sql`update workflow_instances set assignee_id = ${d.delegatorId}, context_json = context_json - 'onBehalfOfId', updated_at = now()
       where definition_key = 'leave_request' and state = 'pending_approval' and assignee_id = ${d.delegateId} and context_json->>'onBehalfOfId' = ${d.delegatorId}::text`);
     await audit(tx, ctx.actor, "delegation.revoke", "delegation", id);
+  });
+}
+
+// ------------------------------------------------------------------ email wording (doc 06 S15)
+
+/** What each email is for, in the order HR meets them. An email not listed here still appears, under its key. */
+const EMAIL_ABOUT: Record<string, [string, string]> = {
+  "onboarding.invite": ["Invitation to sign in", "To a new starter, when HR sends the invitation"],
+  "onboarding.submitted": ["Onboarding submitted", "To HR, when a new starter submits their details and documents"],
+  "onboarding.complete": ["Onboarding complete", "To the new starter, when HR completes their onboarding"],
+  "document.rejected": ["Document not accepted", "To the person, when HR rejects a document"],
+  "document.replaced": ["Document replaced", "To HR, when someone replaces a verified document"],
+  "document.review_reminder": ["Document still waiting for review", "To HR, 3 and 5 working days after a replacement"],
+  "ack.issued": ["Document to acknowledge", "To the person, when HR issues written particulars or a policy"],
+  "leave.submitted": ["Leave request to decide", "To the approver, when leave is requested"],
+  "leave.reminder": ["Leave request still waiting", "To the approver, when a request has not been decided"],
+  "leave.escalated": ["Leave request waiting 5 working days", "To HR, when the approver has not decided"],
+  "leave.approved": ["Leave approved", "To the person who asked"],
+  "leave.declined": ["Leave declined", "To the person who asked"],
+  "leave.cancelled": ["Leave cancelled", "To the approver and the covering colleague"],
+  "cover.requested": ["Asked to cover", "To the colleague nominated to cover"],
+  "cover.declined": ["Cover declined", "To the person who asked for cover"],
+  "leave.approved.cover": ["You are covering", "To the covering colleague, when the leave is approved"],
+  "handover.due": ["Confirm your handover", "To the person, shortly before their leave starts"],
+  "handover.offboarding": ["Handover from someone leaving", "To the colleague receiving the handover"],
+  "balance.forfeit_proposal": ["Leave forfeiture to review", "To HR, at the end of a leave cycle"],
+  "request.submitted": ["Request to decide", "To the approver or HR, when a request or claim is submitted"],
+  "request.updated": ["Request updated", "To the person who made the request"],
+  "review.started": ["Review started", "To the person being reviewed"],
+  "asset.assigned": ["Equipment assigned", "To the person receiving it"],
+  "credential.expiring": ["Certificate or registration expiring", "90, 60, 30 and 7 days before expiry"],
+  "retention.notice": ["Records due to be removed", "To HR, 30 days before records are removed"],
+  "retention.purged": ["Records removed", "To HR, when records have been removed"],
+};
+
+export async function emailWordings(ctx: Ctx) {
+  requireAdmin(ctx);
+  const own = await withFirm(ctx.firm.id, tx => ownWordings(tx));
+  const order = Object.keys(EMAIL_ABOUT);
+  return templateCatalogue().sort((a, b) => (order.indexOf(a.key) + 1 || 999) - (order.indexOf(b.key) + 1 || 999)).map(t => {
+    const mine = own.get(t.key), custom = !!mine && !!(mine.subject.trim() || mine.text.trim());
+    return { key: t.key, name: EMAIL_ABOUT[t.key]?.[0] ?? t.key, when: EMAIL_ABOUT[t.key]?.[1] ?? "", fields: t.fields, standard: { subject: t.subject, text: t.text },
+      custom, subject: custom ? mine!.subject : t.subject, text: custom ? mine!.text : t.text };
+  });
+}
+
+/**
+ * HR rewords an email, or goes back to the standard wording. Only the fill-in fields that email really has may be
+ * used, and a link the standard wording carries must stay, so nobody receives an email they cannot act on.
+ */
+export async function saveEmailWording(ctx: Ctx, raw: unknown) {
+  requireAdmin(ctx);
+  const r = z.object({ key: z.string(), reset: z.boolean().default(false), subject: z.string().trim().max(150).default(""), text: z.string().trim().max(3000).default("") }).safeParse(raw);
+  if (!r.success) throw new UserError("Keep the subject to 150 characters and the message to 3 000.");
+  const std = templateCatalogue().find(t => t.key === r.data.key);
+  if (!std) throw new UserError("Unknown email.", 404);
+  const d = r.data.reset ? { subject: "", text: "" } : { subject: r.data.subject, text: r.data.text };
+  if (!r.data.reset) {
+    if (!d.subject || !d.text) throw new UserError("Give the email a subject and a message.");
+    if (/[\r\n]/.test(d.subject)) throw new UserError("The subject must be one line.");
+    const used = [...`${d.subject} ${d.text}`.matchAll(/\{(\w+)\}/g)].map(m => m[1]);
+    const unknown = [...new Set(used.filter(f => !std.fields.includes(f)))];
+    if (unknown.length) throw new UserError(`This email has no ${unknown.map(f => `{${f}}`).join(", ")}. You can use: ${std.fields.map(f => `{${f}}`).join(", ") || "no fill-in fields"}.`);
+    if (std.fields.includes("link") && !d.text.includes("{link}")) throw new UserError("Keep {link} in the message: it is how the person gets to the right place in the portal.");
+  }
+  await withFirm(ctx.firm.id, async tx => {
+    const [row] = await tx.select().from(schema.notificationTemplates).where(and(eq(schema.notificationTemplates.key, std.key), eq(schema.notificationTemplates.channel, "email")));
+    if (row) await tx.update(schema.notificationTemplates).set({ subject: d.subject, bodyMarkdown: d.text, version: row.version + 1, updatedAt: new Date() }).where(eq(schema.notificationTemplates.id, row.id));
+    else if (!r.data.reset) await tx.insert(schema.notificationTemplates).values({ firmId: ctx.firm.id, key: std.key, channel: "email", subject: d.subject, bodyMarkdown: d.text, createdBy: ctx.person.id });
+    await audit(tx, ctx.actor, r.data.reset ? "settings.email_wording.reset" : "settings.email_wording", "notification_template", null, { key: std.key });
   });
 }
