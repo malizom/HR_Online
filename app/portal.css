@@ -155,3 +155,5 @@ label.filebtn:focus-within{outline:2px solid #29553d;outline-offset:2px}
 .catrow{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:12px 0;border-bottom:1px solid #edf0ee}
 .catrow label{display:flex;flex-direction:column;gap:4px;font-size:12px}.catrow label.grow{flex:1 1 240px}.catrow label.check{flex-direction:row;align-items:center;gap:6px;min-height:40px}
 @media (max-width:700px){.catrow label,.catrow button{flex:1 1 100%}}
+.wording{border-bottom:1px solid #edf0ee}.wording form.stack{display:flex;flex-direction:column;gap:10px;padding:4px 0 16px}
+.wording form.stack label{display:flex;flex-direction:column;gap:4px;font-size:12px}.wording textarea{font:inherit;padding:10px;border:1px solid #cfd8d3;border-radius:8px;resize:vertical}

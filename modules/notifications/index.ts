@@ -75,10 +75,37 @@ function decisionLinks(p: Record<string, unknown>) {
   return p.approveLink && p.declineLink ? `\n\nOr decide without signing in (links valid for 7 days):\nApprove: ${p.approveLink}\nDecline: ${p.declineLink}` : "";
 }
 
-export function render(templateKey: string, payload: Record<string, unknown>) {
+/** A firm's own wording for one email (doc 06 S15). Empty subject and text means "use the standard wording". */
+export interface Wording { subject: string; text: string }
+export type WordingMap = Map<string, Wording>;
+
+/** Links an approver uses to decide from the email. They are added by the portal, never typed into the wording, so a firm cannot lose them by editing. */
+const PORTAL_ADDED = ["approveLink", "declineLink"];
+
+export function render(templateKey: string, payload: Record<string, unknown>, own?: Wording | null) {
   const t = TEMPLATES[templateKey];
   if (!t) throw new Error(`No template ${templateKey}`);
-  return t(payload);
+  if (!own || (!own.subject.trim() && !own.text.trim())) return t(payload);
+  const fill = (s: string) => s.replace(/\{(\w+)\}/g, (_, k: string) => (PORTAL_ADDED.includes(k) ? "" : String(payload[k] ?? "")));
+  // A line made only of a label and an empty value ("Comment: ") is dropped, so optional details do not leave gaps.
+  const text = own.text.split("\n").filter(line => !(/\{\w+\}/.test(line) && /:\s*$/.test(fill(line)))).map(fill).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return { subject: fill(own.subject).replace(/\s+/g, " ").trim() || t(payload).subject, text: text + decisionLinks(payload) };
+}
+
+/** The standard wording of every email with its fill-in fields shown as {name}, for the Settings screen. */
+export function templateCatalogue() {
+  return Object.keys(TEMPLATES).map(key => {
+    const used = new Set<string>();
+    const probe = new Proxy({} as Record<string, unknown>, { get: (_, k) => { if (typeof k !== "string") return undefined; if (PORTAL_ADDED.includes(k)) return ""; used.add(k); return `{${k}}`; } });
+    const std = TEMPLATES[key](probe);
+    return { key, subject: std.subject, text: std.text, fields: [...used].sort() };
+  });
+}
+
+/** The firm's own wordings, read once per dispatch run. */
+export async function ownWordings(tx: Tx): Promise<WordingMap> {
+  const rows = await tx.select().from(schema.notificationTemplates).where(eq(schema.notificationTemplates.channel, "email"));
+  return new Map(rows.map(r => [r.key, { subject: r.subject, text: r.bodyMarkdown }]));
 }
 
 const MAX_ATTEMPTS = 5;
@@ -93,6 +120,7 @@ const RETRY_MINUTES = [5, 30, 120, 720]; // wait before the 2nd, 3rd, 4th and 5t
  */
 export async function dispatchDue(firm: Firm, limit = 100) {
   const stats = { sent: 0, failed: 0, retrying: 0, cancelled: 0 };
+  const own = await withFirm(firm.id, tx => ownWordings(tx));
   for (let batch = 0; batch < 20; batch++) {
     const due = await withFirm(firm.id, async tx => {
       const ids = (await tx.select({ id: schema.notifications.id }).from(schema.notifications)
@@ -108,7 +136,7 @@ export async function dispatchDue(firm: Firm, limit = 100) {
       const set = (v: Record<string, unknown>) => withFirm(firm.id, tx => tx.update(schema.notifications).set(v).where(eq(schema.notifications.id, n.id)));
       if (gone || personStatus !== "active") { await set({ status: "cancelled", error: "Recipient no longer has access" }); stats.cancelled++; continue; }
       try {
-        const msg = render(n.templateKey, n.payload as Record<string, unknown>);
+        const msg = render(n.templateKey, n.payload as Record<string, unknown>, own.get(n.templateKey));
         const r = await sendMail(firm, { to: email, ...msg });
         await set({ status: "sent", sentAt: new Date(), providerMessageId: r.providerMessageId, error: null });
         stats.sent++;
@@ -130,6 +158,7 @@ export async function dispatchDue(firm: Firm, limit = 100) {
  */
 export async function dispatchDigests(firm: Firm) {
   const stats = { summaries: 0, items: 0, failed: 0, cancelled: 0 };
+  const own = await withFirm(firm.id, tx => ownWordings(tx));
   const due = await withFirm(firm.id, async tx => {
     const ids = (await tx.select({ id: schema.notifications.id }).from(schema.notifications)
       .where(and(eq(schema.notifications.status, "queued"), eq(schema.notifications.channel, "email"), eq(schema.notifications.digest, true), lte(schema.notifications.sendAfter, sql`now()`)))
@@ -144,7 +173,7 @@ export async function dispatchDigests(firm: Firm) {
     const set = (v: Record<string, unknown>, only = ids) => withFirm(firm.id, tx => tx.update(schema.notifications).set(v).where(inArray(schema.notifications.id, only)));
     if (mine[0].gone || mine[0].personStatus !== "active") { await set({ status: "cancelled", error: "Recipient no longer has access" }); stats.cancelled += ids.length; continue; }
     try {
-      const parts = mine.map(d => render(d.n.templateKey, d.n.payload as Record<string, unknown>));
+      const parts = mine.map(d => render(d.n.templateKey, d.n.payload as Record<string, unknown>, own.get(d.n.templateKey)));
       const text = `Hello ${mine[0].firstName},\n\nHere is your People Portal summary: ${parts.length} update${parts.length === 1 ? "" : "s"}.\n\n`
         + parts.map((p, i) => `${i + 1}. ${p.subject}\n${p.text}`).join("\n\n----------\n\n")
         + "\n\nYou receive one summary a day because of your notification setting. You can change it under My profile.";
