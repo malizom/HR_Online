@@ -23,6 +23,7 @@ import { acknowledge, leaveLiability, timeRecord, startingSoon, retentionReview,
 import { addHoliday, applyClosure, changePolicy, createDelegation, listDelegations, previewClosure, revokeDelegation, setRoute, settingsView, updateBranding } from "@/modules/settings";
 import { runImport } from "@/modules/imports";
 import * as hr from "@/modules/hr";
+import { setRetentionHold } from "@/modules/retention";
 import { can, navFor } from "@/modules/permissions";
 import { normaliseHost } from "@/lib/tenancy";
 import { isDemoFirm } from "@/modules/identity/auth";
@@ -219,6 +220,7 @@ export async function POST(req: Request) {
       case "department": await saveDepartment(ctx, body); break;
       case "notify-mode": await hr.setNotifyMode(ctx, body); break;
       case "retention": await setRetention(ctx, body); break;
+      case "retention-hold": await setRetentionHold(ctx, body); break;
       case "optional-details": await hr.saveOptionalDetails(ctx, body); break;
       case "optional-details-withdraw": await hr.withdrawOptionalDetails(ctx); break;
       case "search": return NextResponse.json(await search(ctx, body.q));

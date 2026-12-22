@@ -3,7 +3,7 @@
  * STORAGE_DRIVER=azure uses Blob Storage with the managed identity (AZURE_STORAGE_ACCOUNT_URL);
  * otherwise files go to UPLOAD_DIR (development and CI only).
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { DefaultAzureCredential } from "@azure/identity";
@@ -59,6 +59,13 @@ export async function getBytes(firmId: string, blobPath: string): Promise<Buffer
   if (blobPath.includes("..")) throw new Error("Invalid path");
   if (useAzure()) return azure().getContainerClient(containerFor(firmId)).getBlockBlobClient(blobPath).downloadToBuffer();
   return readFile(path.join(localRoot(), containerFor(firmId), blobPath));
+}
+
+/** ADR-14: remove a stored file when its record is purged. A file that is already gone is not an error, so a retry is safe. */
+export async function deleteBytes(firmId: string, blobPath: string) {
+  if (blobPath.includes("..")) throw new Error("Invalid path");
+  if (useAzure()) await azure().getContainerClient(containerFor(firmId)).getBlockBlobClient(blobPath).deleteIfExists({ deleteSnapshots: "include" });
+  else await rm(path.join(localRoot(), containerFor(firmId), blobPath), { force: true });
 }
 
 /** An error whose message is safe to show the user. */

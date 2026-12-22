@@ -237,6 +237,8 @@ export async function reactivatePerson(ctx: Ctx, personId: string) {
   await withFirm(ctx.firm.id, async tx => {
     const [p] = await tx.select().from(schema.people).where(eq(schema.people.id, personId));
     if (!p) throw new UserError("Person not found.", 404);
+    // ADR-14: once records are purged there is nothing to reactivate; a returning employee is added as a new person.
+    if (p.employmentPurgedAt || p.payrollPurgedAt) throw new UserError("This person’s records have been removed at the end of their retention period. Add them as a new staff member instead.");
     if (!p.deactivatedAt) throw new UserError("This account is already active.");
     await tx.update(schema.people).set({ deactivatedAt: null, employmentStatus: "active", lastWorkingDay: null, updatedAt: new Date() }).where(eq(schema.people.id, p.id));
     await tx.insert(schema.employmentEvents).values({ firmId: ctx.firm.id, personId: p.id, kind: "reactivation", effectiveDate: todayIn(ctx.firm.timezone),
@@ -366,8 +368,8 @@ export async function setRetention(ctx: Ctx, raw: unknown) {
 
 /**
  * N6: for everyone who has left, when each class of their records reaches the end of its retention period, and what
- * the portal still holds. This is a review list only: nothing is removed by reading it. The period runs from the
- * person's last working day (the last entry made about them as an employee).
+ * the portal still holds. Reading it removes nothing; the nightly retention job does the purge (ADR-14,
+ * modules/retention). The period runs from the person's last working day (the last entry made about them as an employee).
  */
 export async function retentionReview(ctx: Ctx) {
   need(can(who(ctx), "settings.manage"));
@@ -378,13 +380,15 @@ export async function retentionReview(ctx: Ctx) {
     const leavers = await tx.select().from(schema.people).where(sql`${schema.people.deactivatedAt} is not null`).orderBy(asc(schema.people.lastWorkingDay));
     const docs = await tx.select({ personId: schema.documents.personId }).from(schema.documents);
     const sens = new Set((await tx.select({ personId: schema.personSensitive.personId }).from(schema.personSensitive)).map(s => s.personId));
+    const openCases = new Set((await tx.select({ personId: schema.hrCases.personId }).from(schema.hrCases).where(sql`${schema.hrCases.status} <> 'closed'`)).map(c => c.personId));
     const rows = leavers.map(p => {
       const last = p.lastWorkingDay ?? p.deactivatedAt!.toISOString().slice(0, 10);
       const employmentDue = addMonthsIso(last, years("employment_record") * 12), payrollDue = addMonthsIso(last, years("payroll_related") * 12);
       return { personId: p.id, name: displayName(p), lastWorkingDay: last, employmentDue, payrollDue, documents: docs.filter(d => d.personId === p.id).length, hasSensitive: sens.has(p.id),
+        employmentPurged: !!p.employmentPurgedAt, payrollPurged: !!p.payrollPurgedAt, hold: p.retentionHoldReason ?? "", openCase: openCases.has(p.id),
         employmentReached: employmentDue <= today, payrollReached: payrollDue <= today };
     });
-    return { today, schedule, rows, reached: rows.filter(r => r.employmentReached || r.payrollReached).length };
+    return { today, schedule, rows, reached: rows.filter(r => (r.employmentReached && !r.employmentPurged) || (r.payrollReached && !r.payrollPurged)).length };
   });
 }
 

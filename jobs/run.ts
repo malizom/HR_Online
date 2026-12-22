@@ -11,6 +11,7 @@ import type { Firm } from "@/lib/tenancy";
 import { dispatchDigests, dispatchDue } from "@/modules/notifications";
 import { activateStarters, offboardDue } from "@/modules/admin";
 import { credentialReminders } from "@/modules/hr";
+import { purgeDue } from "@/modules/retention";
 import { seedDemoIfEmpty } from "@/db/seed/demo-activity";
 import { accrueAll, cycleEndAll, rebuildBalances, todayIn } from "@/modules/leave";
 
@@ -27,6 +28,7 @@ const JOBS: Record<string, Job> = {
   accrue: firm => accrueAll(firm.id, today(firm)),
   "rebuild-balances": firm => rebuildBalances(firm.id, today(firm)),
   "credential-reminders": firm => credentialReminders(firm.id, today(firm)),   // F2 (R2): 90/60/30/7-day expiry reminders
+  retention: firm => purgeDue(firm.id, today(firm)),                           // ADR-14: purge at the end of retention, 30-day notice to HR
   digest: firm => dispatchDigests(firm),                                        // R1 (R2): one daily summary for people who chose it
   dispatch: firm => dispatchDue(firm),
 };
