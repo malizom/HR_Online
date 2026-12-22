@@ -260,8 +260,16 @@ async function subjectPerson(tx: Tx, ctx: Ctx, personId?: string) {
 export async function previewLeave(ctx: Ctx, raw: unknown) {
   const r = RequestInput.safeParse(raw);
   if (!r.success) throw new UserError("Choose a leave type and valid dates.");
-  return withFirm(ctx.firm.id, async tx => compute(tx, ctx, await subjectPerson(tx, ctx, r.data.personId), r.data));
+  return withFirm(ctx.firm.id, async tx => {
+    const person = await subjectPerson(tx, ctx, r.data.personId);
+    const p = await compute(tx, ctx, person, r.data);
+    // A11: the same refusal requestLeave gives, shown in the preview so the person sees the real reason first.
+    const early = firstDayRefusal(person, p.start);
+    return early ? { ...p, validation: { ...p.validation, ok: false, error: early } } : p;
+  });
 }
+const firstDayRefusal = (person: { startDate: string | null }, start: string) =>
+  person.startDate && start < person.startDate ? `Leave cannot start before your first day, ${longDate(person.startDate)}.` : null;
 
 // ------------------------------------------------------------------ request
 
@@ -307,7 +315,8 @@ export async function requestLeave(ctx: Ctx, raw: unknown, portalUrl: string) {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`leave:${person.id}`}))`); // one request at a time per person (V4/V8 races)
     const p = await compute(tx, ctx, person, input);
     // A11: someone who has not started yet can finish onboarding, but leave only runs from their first day.
-    if (person.startDate && p.start < person.startDate) throw new UserError(`Leave cannot start before your first day, ${longDate(person.startDate)}.`);
+    const early = firstDayRefusal(person, p.start);
+    if (early) throw new UserError(early);
     if (!p.validation.ok) throw new UserError(p.validation.error!);
 
     let coverPerson: Person | undefined;

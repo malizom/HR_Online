@@ -200,7 +200,8 @@ export default function PeoplePortal() {
                         <div className="grow">
                           <b>{label}</b><p>{desc}</p>
                           {myDocs.filter(d => d.category === cat).map(d => (
-                            <div className="file" key={d.id}><a href={"/api/hr?file=" + d.id}>{d.name}</a>{badge(d.status)}</div>
+                            <div className="file" key={d.id}><a href={"/api/hr?file=" + d.id}>{d.name}</a>{badge(d.status)}
+                              {d.status === "Rejected" && d.reason && <small className="rejectreason">HR could not accept this: {d.reason} Upload a new copy.</small>}</div>
                           ))}
                         </div>
                         <label className="upload"><Upload size={16} /> Upload

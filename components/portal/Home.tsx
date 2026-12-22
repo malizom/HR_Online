@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { BalanceCards } from "./Leave";
-import { Badge, days, longDate, range, shortDate, type CalEntry, type HrData, type Post } from "./shared";
+import { Rich, Badge, days, longDate, range, shortDate, type CalEntry, type HrData, type Post } from "./shared";
 
 import { EmployeeProfile, HomeExtras } from "./Hr";
 
@@ -84,7 +84,7 @@ export function Profile({ data, post, busy }: { data: HrData; post: Post; busy: 
         {data.acknowledgements.map(a => (
           <div key={a.id} style={{ marginBottom: 18 }}>
             <div className="sectiontitle"><h3>{a.title}</h3><Badge s={a.acknowledgedAt ? "Acknowledged" : "Not acknowledged"} /></div>
-            <div className="particulars" tabIndex={0} role="region" aria-label="Document text">{a.text}</div>
+            <div className="particulars" tabIndex={0} role="region" aria-label="Document text"><Rich text={a.text} /></div>
             {a.acknowledgedAt ? <p className="muted-inline">Acknowledged {new Date(a.acknowledgedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })}.</p>
               : <div className="formfooter"><span>Issued {shortDate(a.issuedAt)}. Acknowledging records that you received and read it.</span>
                   <button className="primary" disabled={busy} onClick={() => post({ action: "acknowledge", id: a.id })}>I have read and received this</button></div>}
